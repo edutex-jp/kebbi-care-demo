@@ -57,3 +57,59 @@ textarea:read-only{background:#f0f5f2}
 .safety{margin:15px 0 0;padding:11px 14px;border-radius:12px;background:#ffedcd;color:#653a10;font-size:14px}
 
 #controls:empty + main{padding-top:20px}.wrap:has(#controls:empty)>.safety{display:none}
+
+/* Narrow screens show one person per row without hiding the action buttons. */
+@media(max-width:700px){
+  .scroll{max-height:none;overflow:visible}
+  .scroll table,.scroll tbody{display:block;width:100%}
+  .scroll thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+  .scroll tr{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:6px 12px;padding:15px 0;border-bottom:1px solid var(--line);white-space:normal}
+  .scroll tr:last-child{border-bottom:0}
+  .scroll td{padding:0;border:0;min-width:0;overflow-wrap:anywhere}
+  .scroll td:first-child{font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted)}
+  .scroll td:nth-child(2){font-weight:650}
+  .scroll td:last-child{grid-column:1/-1;display:flex;gap:7px;flex-wrap:wrap}
+  .scroll td .row{display:contents}
+  .scroll td button{font-size:14px;flex:1 1 auto;padding:8px 10px}
+  .scroll td img{height:36px;width:36px}
+  .trio label{min-width:0}.trio select{max-width:100%;text-overflow:ellipsis}
+  .entry,.card,.stat,.shift,.driveDialog{overflow-wrap:anywhere}
+  .history,.stack,.row,.between,.stat,.card>*{min-width:0}
+  #session .tag{max-width:100%;overflow-wrap:anywhere}
+}
+@media (pointer:coarse){
+  button,.btn,#session button,.answers button{min-height:44px;touch-action:manipulation}
+  label.check{min-height:44px}
+  textarea,select,input{font-size:16px}
+}
+
+.facilityWelcome{display:grid;gap:24px;margin:10px auto 18px;width:min(890px,100%)}
+.facilityHeading{display:grid;justify-items:start;gap:10px;padding:10px 0}
+.facilityWelcome .card{align-content:start;gap:18px;padding:clamp(18px,3vw,32px)}
+.facilityWelcome .card:first-child{background:linear-gradient(135deg,#fff 38%,#e1f3e8);border-color:#b9daca}
+.facilityWelcome .card h2{font-size:21px}
+.facilityWelcome .card button{min-height:52px}
+@media(max-width:560px){.facilityWelcome{margin:0;gap:12px}.facilityWelcome .card{gap:10px}.facilityHeading{padding:0}}
+
+/* Allow for the home indicator, camera cutout and landscape mode. */
+.wrap{padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
+header{padding-top:env(safe-area-inset-top,0px)}
+footer{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
+.installBar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:16px auto 0;width:min(890px,100%)}
+.installBar[hidden],.wrap:has(#controls:not(:empty)) .installBar,.wrap:has(.shift) .installBar,.wrap:has(main .quote) .installBar{display:none}
+.installState{color:var(--muted);font-size:13px;display:flex;align-items:center;gap:7px}
+.installState:before{content:"";height:7px;width:7px;flex:none;border-radius:50%;background:var(--green)}
+.installBar button{display:flex;align-items:center;gap:8px;font-size:14px;min-height:44px;color:var(--green);padding:8px 13px;flex:none}
+.installBar button:before{content:"+";display:grid;place-items:center;border:1.5px solid;border-radius:5px;width:15px;height:15px;font:600 14px/1 sans-serif}
+.installGuide{width:min(510px,94vw);max-height:86vh;max-height:86dvh;border:none;color:var(--text);border-radius:22px;padding:clamp(16px,5vw,30px);overscroll-behavior:contain}
+.installGuide::backdrop{background:#092a24ad}
+.installGuide h2{font-size:clamp(18px,4.9vw,22px)}
+.installGuide button{min-height:44px}
+.installGuide details{padding:8px 14px;background:#edf6ef;border-radius:12px}
+.installGuide summary{padding:10px 0}
+.installGuide ol{padding-left:23px;margin:4px 0 10px}
+.installGuide li+li{margin-top:8px}
+.installGuide .installStatus:empty{display:none}
+.installGuide .closeGuide{font-size:14px;padding:9px 12px}
+@media(max-width:390px){.installState{font-size:12px}.installBar button{padding:7px 10px;font-size:13px}.installGuide .between{gap:6px}}
+@media(pointer:coarse){.shift .fillCode,.shift .back,summary{min-height:44px}}

@@ -1,5 +1,4 @@
-import {welcome,connected,management,messages,post} from './environment.js';
-import {shift} from './shift.js';
+import {welcome,connected,management,messages,post,shift} from './environment.js';
 const el=(tag,att={},...c)=>{
   const [name,cls]=tag.split('.');
   const n=document.createElement(name);
@@ -42,11 +41,11 @@ const stat=(s,n)=>el('div.stat',{},hint(s),el('b',{},String(n)));
 const stats=c=>el('div.stats',{},stat('施設',c.sites),stat('職員',c.staff),stat('利用者',c.residents),stat('職員写真',c.photos));
 function lock(){
   document.onkeydown=null;epoch++;clearTimeout(timer);state=null;person=worker='';view='概要';controls.replaceChildren();
-  welcome({session,tag,show,el,p,rows,action,card,hint,practice});
+  welcome({session,tag,show,el,p,rows,action,card,hint,practice,lock,load});
 }
-function practice(back){
-  shift({el,show,run,back:back===true?lock:undefined,enter:async selection=>{
-    await post('practice',selection);
+function practice(back,facility=false){
+  shift({el,show,run,facility,back:back===true?lock:typeof back==='function'?back:undefined,enter:async selection=>{
+    await post(facility?'facility-exercise':'practice',selection);
     await load();
   }});
 }
@@ -66,9 +65,20 @@ async function load(site){
   document.onkeydown=null;
   arm();state=s;
   const expire=ms=>{clearTimeout(timer);timer=setTimeout(()=>{lock();post('exit').catch(()=>{});notice('操作時間が終了しました。');},Math.max(0,ms));};
-  connected({s,session,tag,expire,el,action,rows,load,lock,notice,active:()=>state===s,stamp,controls,show,card,title,p,stats,hint,confirmRow});
-  if(s.initial)return;
+  const changeShift=async()=>{
+    if(state!==s||!s.facility||s.live)return;
+    await post('change-shift');
+    if(state!==s)return;
+    epoch++;state=null;worker=person='';view='概要';controls.replaceChildren();
+    const finish=async()=>{await post('exit');lock();};
+    session.replaceChildren(tag('練習用・担当交代'),action('練習を終了',finish));
+    practice(null,true);
+    notice('前の担当者が確定した内容だけを引き継ぎます。');
+  };
+  connected({s,session,tag,changeShift,expire,el,action,rows,load,lock,notice,active:()=>state===s,stamp,controls,show,card,title,p,stats,hint,confirmRow});
+  if(s.initial||s.delegated)return;
   if(s.assigned)worker=s.assigned;
+  if(s.facility&&!person)person=s.people.find(x=>x.kind==='resident')?.id||'';
   if(!s.people.some(x=>x.id===worker&&x.kind==='staff'))worker='';
   if(!s.people.some(x=>x.id===person&&x.kind==='resident'))person='';
   render();
@@ -91,8 +101,9 @@ function render(){
   if(!person&&res.length&&worker)shortcuts.replaceChildren(...res.map(x=>action(x.name+' さん',()=>{person=x.id;render();})));
   if(view==='概要'){
     const needs=state.records.filter(unreviewed);
-    show(el('div.between',{},title('この拠点の記録'),tag('模擬AI・外部AI送信なし')),
+    show(el('div.between',{},title(state.facility?'勤務の引き継ぎ':'この拠点の記録'),tag('模擬AI・外部AI送信なし')),
       el('div.stats',{},stat('担当職員',staff.length),stat('利用者',res.length),stat('申し送り',state.records.filter(r=>r.kind==='handoff').length),stat('フォロー未確認',needs.length)),
+      state.facility?el('div.quote',{},el('b',{},'施設での操作練習'),p('前の勤務の記録を読み、未確認の回答を見直します。健康チェックの後に申し送りを作り、担当者を交代できます。')):null,
       card(title(person?who(person)+' さん':'利用者を選んでください'),
         p(person?'健康チェックから必要な内容を選び、申し送りを作成できます。':res.length?worker?'記録を開く利用者を選びます。':'上の選択欄から担当職員と利用者を選びます。':'この拠点には利用者が登録されていません。別の拠点の記録は表示しません。'),
         shortcuts),
@@ -208,6 +219,6 @@ window.addEventListener('pagehide',()=>{lock();});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&state?.live){lock();post('exit').catch(()=>{});}});
 for(const event of ['pointerdown','keydown'])document.addEventListener(event,()=>{
-  if(state&&!state.live)arm();
+  if(state&&!state.live&&!state.delegated)arm();
 },{passive:true});
 run(async()=>{try{await load();}catch(e){if(e.message==='login')lock();else throw e;}});

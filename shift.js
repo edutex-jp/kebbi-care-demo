@@ -1,8 +1,9 @@
 // The on-screen code is an exercise. Only a synthetic site and staff ID leave this component.
 import {example} from './pilot/example.js';
 export const sampleCode='246810';
-export function shift({el,show,run,enter,back}){
+export function shift({el,show,run,enter,back,facility=false}){
   const {sites,people}=example();
+  if(facility)sites.splice(1);
   let site=sites[0].code,worker='',digits='';
   const keys=el('div.keypad',{'aria-label':'テンキー'});
   const choice=el('div.staffList',{'aria-label':'練習用の職員'});
@@ -47,16 +48,17 @@ export function shift({el,show,run,enter,back}){
     select(staff[0].id);
   }
   bySite.onchange=reset;
+  bySite.disabled=facility;
   for(const key of [...'123456789','消去','0','一字戻す'])keys.append(button(key,()=>digit(key),key.length>1?'minor':''));
   const guide=button('コードを入れる',()=>{digits=sampleCode;draw();},'fillCode');
   const panel=el('section.shift',{},
-    el('div.shiftLeft',{},el('small.shiftKicker',{},'実証モード体験版'),el('h1',{},'職員ログイン'),
+    el('div.shiftLeft',{},el('small.shiftKicker',{},'実証モード体験版'),el('h1',{},facility?'実証用の職員を選択':'職員ログイン'),
       el('p.muted',{},'拠点と職員を選んで勤務を始めます。'),
       el('label',{},'拠点',bySite),el('div',{},el('b',{},'担当職員'),choice),
       el('p.shiftHelp',{},'架空の名簿で操作を練習します。実際の暗証番号や個人情報は入力しないでください。'),
       back?button('戻る',back,'back'):null),
     el('div.shiftRight',{},name,el('h2',{},'練習用コードを入力'),el('div.codeHelp',{},el('b',{},sampleCode),guide),
-      dots,keys,warning,submit,el('p.muted',{},'終了・再読み込みで練習記録は消えます。')));
+      dots,keys,warning,submit,el('p.muted',{},facility?'担当を交代しても練習記録は残ります。':'終了・再読み込みで練習記録は消えます。')));
   reset();
   show(panel);
   // Limit keyboard input to this view, including after repeated sign-ins.
