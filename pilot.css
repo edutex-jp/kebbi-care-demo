@@ -113,3 +113,10 @@ footer{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
 .installGuide .closeGuide{font-size:14px;padding:9px 12px}
 @media(max-width:390px){.installState{font-size:12px}.installBar button{padding:7px 10px;font-size:13px}.installGuide .between{gap:6px}}
 @media(pointer:coarse){.shift .fillCode,.shift .back,summary{min-height:44px}}
+
+.voiceBox{padding:16px;background:#e7f5ec;border-radius:14px;display:grid;gap:6px}
+.kcVoice{background:white;color:var(--green);font-size:14px;min-height:44px;font-weight:700;padding:10px 14px}
+.kcVoice[aria-pressed=true]{color:white;background:var(--green);border-color:var(--green)}
+.entry>.row:has(.kcVoice){justify-content:space-between;gap:6px;margin-bottom:9px}
+.modeHome{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.modeHome a{color:var(--green);text-underline-offset:4px}

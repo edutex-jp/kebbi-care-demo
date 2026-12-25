@@ -6,13 +6,18 @@ export const messages={};
 export {sampleManagement as management} from './sample-roster.js';
 const label='施設向け実証モード';
 export function welcome({session,tag,show,el,p,rows,action,hint,practice,lock}){
+  const embedded=window.parent!==window;
+  const backToApp=()=>{
+    if(embedded){window.parent.postMessage('kc-return-normal',location.origin);return;}
+    location.assign('./app/#/home');
+  };
   const normal=()=>{
-    session.replaceChildren(action(label,facility));
+    session.replaceChildren(action(label,facility),action('通常モード',backToApp));
     practice();
   };
   const facility=()=>{
     document.onkeydown=null;
-    session.replaceChildren(action('通常の体験版に戻る',normal));
+    session.replaceChildren(action('通常モードへ戻る',backToApp));
     show(el('section.facilityWelcome',{},
       el('div.facilityHeading',{},tag('施設のスマホ・タブレット用'),el('h1',{},label),
         p('申し送りと健康チェックを、職員の交代まで通して確認できます。')),
@@ -24,17 +29,19 @@ export function welcome({session,tag,show,el,p,rows,action,hint,practice,lock}){
         secureEntry({el,p,hint,tag})
       )));
   };
-  if(location.hash==='#facility'||stationDestination(location.hash))facility();else normal();
+  if(embedded||location.hash==='#facility'||stationDestination(location.hash))facility();else normal();
 }
 function secureEntry({el,p,hint,tag}){
   const destination=stationDestination(location.hash);
-  return el('section.card',{},el('h2',{},'施設の記録を使う'),tag('登録端末のみ',true),
+  return el('section.card',{},el('h2',{},'職員専用の実証'),tag('登録端末のみ',true),
+    p('登録写真での顔認証とドライブ同期に対応しています。'),
     destination?hint('端末証明書を確認します。移動先で接続を申請し、管理者の承認を受けてください。'):
       p('管理者から案内された専用のリンクを、登録済みの端末で開いてください。'),
-    destination?el('a.btn',{className:'btn primary',href:destination,rel:'noopener noreferrer',referrerPolicy:'no-referrer'},'登録端末で接続する'):
+    destination?el('a.btn',{className:'btn primary',href:destination,target:'_top',rel:'noopener noreferrer',referrerPolicy:'no-referrer'},'登録端末で接続する'):
       el('details',{},el('summary',{},'接続までの流れ'),
-        hint('専用リンクで「登録端末で接続する」を選びます。接続を申請し、管理者が端末名と確認番号を照合すると実証を開始できます。')),
-    hint('この公開ページで練習用コードを入力しても、施設の名簿や記録は開きません。'));
+        hint('専用リンクで登録端末から接続を申請します。管理者の承認後、登録写真のある職員はカメラで顔を照合します。'),
+        hint('担当拠点の名簿や記録を読み込み、確認した変更だけを保存します。外部のAIに情報は送りません。')),
+    hint('この公開画面ではカメラと施設のデータを使用しません。'));
 }
 export function connected({s,session,tag,action,lock,changeShift}){
   const worker=s.people.find(x=>x.id===s.assigned);

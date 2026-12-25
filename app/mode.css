@@ -1,0 +1,21 @@
+.kc-mode-select{border-radius:18px;border:1px solid #aed4c6;padding:18px 22px;background:linear-gradient(105deg,#e9f5ef,#f7f7ec);color:#163f37;display:flex;align-items:center;gap:14px;justify-content:space-between;margin:0 0 18px}
+.kc-mode-select span{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#276657;font-weight:700;margin:0 0 4px}
+.kc-mode-select span:before{content:"";width:7px;height:7px;background:#277760;border-radius:100%}
+.kc-mode-select b{display:block;font-size:18px;line-height:1.55}
+.kc-mode-select p{margin:2px 0;color:#3e6259;font-size:14px;line-height:1.6}
+.kc-mode-select .kc-change{background:#175948;color:white;border:1px solid #175948;flex-shrink:0;min-height:50px;font-size:16px;border-radius:12px}
+.kc-mode-select .kc-change:hover{background:#113f35}
+.login-card .kc-mode-select{display:grid;margin:14px 0;padding:14px 16px;gap:10px}
+.login-card .kc-mode-select .kc-change{width:100%}
+.login-card .kc-mode-select b{font-size:16px;margin:0}
+main.view.kc-mode-view{position:fixed;inset:0;width:100%;height:100%;height:100dvh;max-width:none;padding:0;margin:0;overflow:hidden}
+.kc-mode-frame{width:100%;height:100%;border:0;display:block;background:#f6f5ee}
+@media(max-width:710px){.kc-mode-select{display:grid;grid-template-columns:1fr;padding:14px 16px;gap:10px}.kc-mode-select .kc-change{width:100%}}
+@media(max-width:540px){
+  .topbar .brand{flex-shrink:0;gap:7px}
+  .topbar .brand-text small{font-size:11px;white-space:nowrap}
+  .topbar .topbar-right{min-width:0;gap:5px}
+  .topbar .topbar-right .chip.demo{display:none}
+  .topbar .brand-text small::after{content:"・架空データ"}
+}
+@media(max-width:360px){.topbar .brand-text small{font-size:10px}.topbar .brand-mark{display:none}}

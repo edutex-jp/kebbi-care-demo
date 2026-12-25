@@ -1,3 +1,4 @@
+import {stopVoice,voiceButton} from './voice.js';
 import {welcome,connected,management,messages,post,shift} from './environment.js';
 const el=(tag,att={},...c)=>{
   const [name,cls]=tag.split('.');
@@ -31,7 +32,7 @@ async function run(fn){
   }finally{busy=false;document.body.inert=false;}
 }
 const rows=(...a)=>el('div.row',{},a);
-const show=(...a)=>{main.replaceChildren(...a.filter(Boolean));window.scrollTo(0,0);};
+const show=(...a)=>{stopVoice();main.replaceChildren(...a.filter(Boolean));window.scrollTo(0,0);};
 const option=(v,s,active)=>el('option',{value:v,selected:v===active},s);
 function pick(label,list,current,set){
   return el('label',{},label,el('select',{onchange:e=>{const val=e.target.value;run(()=>set(val));},'aria-label':label},
@@ -40,6 +41,7 @@ function pick(label,list,current,set){
 const stat=(s,n)=>el('div.stat',{},hint(s),el('b',{},String(n)));
 const stats=c=>el('div.stats',{},stat('施設',c.sites),stat('職員',c.staff),stat('利用者',c.residents),stat('職員写真',c.photos));
 function lock(){
+  stopVoice();
   document.onkeydown=null;epoch++;clearTimeout(timer);state=null;person=worker='';view='概要';controls.replaceChildren();
   welcome({session,tag,show,el,p,rows,action,card,hint,practice,lock,load});
 }
@@ -187,11 +189,14 @@ function health(){
   const questions=state.questions[person];
   const output=el('div.stack',{}),answers=questions.map(q=>[q,area(q.text,'',400)]);
   answers.forEach(([,field])=>field.lastChild.oninput=()=>output.replaceChildren());
-  show(card(title('健康チェック'),identity(),hint('認知の回答は設問別の記録に残し、申し送りの要約から除きます。'),
-    questions.filter(q=>q.begin).map(q=>el('div.quote',{},el('b',{},'質問を始める前にお伝えください'),p(q.begin))),
-    answers.map(([q,a],i)=>el('div.entry',{},tag((i+1)+' / '+answers.length+'　'+q.theme),a,
+  const play=(key,label)=>voiceButton(el,notice,key,label);
+  show(card(title('健康チェック'),identity(),
+    el('div.voiceBox',{},el('b',{},'Kebbiの音声案内'),hint('ボタンを押すと質問を読み上げます。回答とお名前は読み上げません。'),
+      rows(play('check_start','▶ はじめの挨拶'))),hint('認知の回答は設問別の記録に残し、申し送りの要約から除きます。'),
+    questions.filter(q=>q.begin).map(q=>el('div.quote',{},el('b',{},'質問を始める前にお伝えください'),p(q.begin),play('q_C1_begin','▶ 3つの言葉を聞く'))),
+    answers.map(([q,a],i)=>el('div.entry',{},rows(tag((i+1)+' / '+answers.length+'　'+q.theme),play('q_'+q.id,'▶ 質問'+(i+1)+'を聞く')),a,
       q.options?.length?el('div.row',{className:'row answers'},q.options.map(t=>action(t,()=>{a.lastChild.value=t;a.lastChild.oninput();}))):null)),
-    rows(action('回答を整理して確認',()=>preview({...current(),kind:'health',answers:Object.fromEntries(answers.map(([q,a])=>[q.id,a.lastChild.value]))},output),true),
+    rows(play('ack_1','▶ お礼のひとこと'),action('回答を整理して確認',()=>preview({...current(),kind:'health',answers:Object.fromEntries(answers.map(([q,a])=>[q.id,a.lastChild.value]))},output),true),
       !state.live?action('回答例を入れる',()=>{answers.forEach(([q,a],i)=>a.lastChild.value=i===0?'今日は体がだるい':q.group==='C'?'わからない':q.options?.[0]||'いつもどおりです');output.replaceChildren();}):null),output));
 }
 function review(r){
@@ -201,6 +206,7 @@ function review(r){
     rows(action('確認内容を照合',()=>preview({...current(),kind:'review',target:r.id,memo:f.lastChild.value},output),true),action('戻る',render)),output));
 }
 async function preview(data,output){
+  stopVoice();
   output.replaceChildren();
   const {token,record:r}=await post('preview',data);if(!state)return;
   output.replaceChildren(title('保存前の確認'),identity(),

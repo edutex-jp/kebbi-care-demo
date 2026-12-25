@@ -1,0 +1,65 @@
+import { speak } from './speech.js';
+import { beginOutput, playClip, stopOutput } from './output.js';
+import { loadSettings } from '../settings.js';
+import { guideRate, cueSpokenText } from './voice-profile.js';
+export { unlockAudio } from './output.js';
+export const stop = stopOutput;
+
+let cues, loading, mouth;
+function loadCues() {
+  if (cues) return Promise.resolve(cues);
+  if (!loading) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4500);
+    loading = fetch('assets/voice/cues.json', { signal: ctrl.signal })
+      .then(r => {
+        if (!r.ok) throw new Error('案内を取得できません');
+        return r.json();
+      }).then(data => {
+        mouth = data.mouth;
+        return (cues = data.cues);
+      }).catch(() => ({})).finally(() => { clearTimeout(timer); loading = null; });
+  }
+  return loading;
+}
+
+export const cueText = key => cues?.[key] || '';
+export async function textOf(keys) {
+  const map = await loadCues();
+  return [keys].flat().map(k => typeof k === 'object' ? k.text :
+    (map[k] || '') + (String(k).startsWith('name_') ? '、' : '')).join('');
+}
+
+export async function say(keys, cb = {}) {
+  const signal = beginOutput();
+  const rate = guideRate(loadSettings().kebbiRate);
+  const pending = loadCues();
+  let success = true;
+  let blocked = false;
+  const output = { onMouth: cb.onMouth, onStart: cb.onStart, onBlocked: () => { blocked = true; } };
+  for (const k of [keys].flat()) {
+    if (signal.aborted) return false;
+    if (k?.text) {
+      if (!await speak(k.text, output, { signal })) success = false;
+      continue;
+    }
+    if (typeof k !== 'string' || !/^[a-zA-Z0-9_]+$/.test(k)) continue;
+    // 音声ファイルは台本の読み込みを待たずに再生。口の開きは50ミリ秒ごとの音量に合わせる。
+    const ok = await playClip('assets/voice/announcer-kebbi/' + k + '.mp3', signal,
+      { ...output, rate, levelAt: t => Number(mouth?.[k]?.[Math.floor(t * 20)] || 0) / 9 });
+    // 画面に触れる前で再生を止められた時は、別の声（端末の合成音声）に切り替えず静かに終わる。
+    if (blocked) return false;
+    if (!ok && !signal.aborted) {
+      const text = (await pending)[k];
+      if (signal.aborted) return false;
+      if (!text || !await speak(cueSpokenText(k, text), output, { signal, rate })) success = false;
+    }
+  }
+  if (signal.aborted) return false;
+  cb.onEnd?.();
+  return success;
+}
+
+export function guide(keys, cb) {
+  return loadSettings().voiceGuide ? say(keys, cb) : Promise.resolve(true);
+}

@@ -43,7 +43,7 @@ banner.append(status,launch);
 document.querySelector('#status').after(banner);
 document.body.append(dialog);
 function update(){
-  banner.hidden=installed();
+  banner.hidden=installed()||window.parent!==window;
   promptButton.hidden=!pending;
 }
 window.addEventListener('beforeinstallprompt',e=>{
