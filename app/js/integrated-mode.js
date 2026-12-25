@@ -3,7 +3,7 @@ import {h,mount} from './ui/dom.js';
 import {app} from './app.js';
 
 export function pilotView(main,station){
-  const destination='../index.html#facility'+(station?'/'+station:'');
+  const destination='./practice/index.html#facility'+(station?'/'+station:'');
   const frame=h('iframe.kc-mode-frame',{title:'実証モード体験版',src:destination,
     referrerpolicy:'no-referrer',allow:"camera 'none'; microphone 'none'; geolocation 'none'"});
   function returnToNormal(event){

@@ -1,0 +1,54 @@
+.shift{display:grid;grid-template-columns:1.08fr 1fr;border-radius:26px;overflow:hidden;background:#fff;box-shadow:0 12px 42px #153f360d;border:1px solid #d4e3da;max-width:924px;width:100%;margin:8px auto}
+.shiftLeft,.shiftRight{padding:clamp(23px,4vw,46px);display:flex;flex-direction:column;align-items:stretch;min-width:0;gap:14px}
+.shiftLeft{background:linear-gradient(140deg,#edf7ee,#f4f9f4 62%,#e0f0e7)}
+.shiftKicker{color:var(--green);font-size:13px;font-weight:700;letter-spacing:.11em}
+.shift h1{font-size:clamp(25px,4vw,34px);line-height:1.2}
+.shiftLeft label{margin-top:10px}.shift select{min-height:49px}
+.staffList{display:grid;gap:9px;margin-top:8px}
+.staffOption{display:flex;align-items:center;text-align:left;gap:14px;width:100%;padding:12px 16px;border-color:#d4e1d9;border-radius:15px}
+.staffOption[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--green);border-color:var(--green)}
+.staffIcon{display:grid;place-items:center;border-radius:50%;background:#e2ede6;height:45px;width:45px;font-size:18px}
+.staffOption:nth-child(even) .staffIcon{background:#f8e8d3}
+.staffOption small{display:block;font-size:12px;font-weight:500;color:var(--muted);margin-top:3px}
+.staffOption i{width:18px;height:18px;border-radius:100%;margin-left:auto;border:1px solid #acc1b7}
+.staffOption[aria-pressed=true] i{border:5px solid var(--green)}
+.shiftHelp{font-size:14px;color:#52665f;margin-top:auto;padding-top:12px}
+.shiftRight{justify-content:center;text-align:center;gap:12px}
+.shiftRight h2{font-size:22px}.shiftWho{font-size:14px;color:var(--green);font-weight:650}
+.codeHelp,.pinState{display:flex;justify-content:center;align-items:center;gap:15px}
+.codeHelp{background:#f8f5ec;border-radius:12px;color:#714615;padding:5px 10px}
+.codeHelp b{font:700 20px/1.5 ui-monospace,monospace;letter-spacing:.14em}
+.shift .fillCode,.shift .back{color:var(--green);text-decoration:underline;text-underline-offset:4px;background:none;border:none;min-height:36px;font-size:14px;padding:5px}
+.pinState{height:36px}.pinState i{width:15px;height:15px;border-radius:50%;border:1.5px solid #acc3b7;background:#fafafa}
+.pinState .filled{background:var(--green);border-color:var(--green)}
+.keypad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.keypad button{font-size:22px;font-weight:600;min-height:52px;border-color:#d2dfd6;padding:7px 2px;font-variant-numeric:tabular-nums}
+.keypad button:active{background:#daf1e2;transform:scale(.97)}
+.keypad .minor{font-size:13px;color:var(--muted);background:#f6f8f4;border-color:transparent}
+.pinWarning{color:#a52c23;font-size:14px}.pinWarning:empty{display:none}.enter{min-height:54px}.enter:disabled{background:#e4ede7;color:#537063;border-color:transparent;opacity:1}
+.shiftRight .muted{font-size:13px}
+@media(max-width:720px){.shift{grid-template-columns:1fr;max-width:490px;margin:0;border-radius:18px}.shiftLeft,.shiftRight{padding:18px;gap:9px}.shiftLeft label{margin:0}.staffList{grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:6px}.staffOption{font-size:14px;padding:10px 8px;gap:5px}.staffOption small{font-size:11px}.staffIcon,.shiftLeft .muted{display:none}.staffOption i{width:13px;height:13px}.staffOption[aria-pressed=true] i{border-width:4px}.shiftHelp{padding:0;font-size:12px}.shiftRight h2{font-size:19px}.pinState{height:26px}.keypad button{min-height:45px}.shiftWho{font-size:13px}}
+
+@media(max-width:720px){
+  .shiftKicker,.shiftWho{display:none}
+  .shiftLeft,.shiftRight{padding:14px 16px;gap:8px}
+  .shiftLeft h1{font-size:23px}
+  .shiftLeft .staffList{margin-top:4px}
+  .shiftLeft select{margin-top:2px;min-height:44px}
+  .shiftRight .enter{min-height:48px}
+  .keypad{gap:6px}
+  .shift .codeHelp{padding:1px 6px}
+  .shift .staffOption{padding:7px 8px}
+  .shiftRight h2{font-size:17px}
+  .shift .pinState{height:22px}
+  #controls:empty + main:has(.shift){padding-top:12px}
+}
+@media(max-width:370px){
+  .shiftLeft .staffOption small{font-size:10px;white-space:nowrap}
+  .shiftLeft .staffOption i{display:none}
+  .shift .codeHelp{gap:6px}
+  .brand{gap:8px}
+  .brand b{font-size:19px}
+  .brand small{font-size:11px}
+  .top .tag{font-size:11px;padding:3px 9px}
+}
