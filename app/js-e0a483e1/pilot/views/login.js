@@ -1,7 +1,7 @@
 // 実証モードのログイン：お顔、または番号4桁。端末の持ち主でなくても、名簿に載っている方なら入れる。
 import { h, mount, icon, toast } from '../../ui/dom.js';
 import { app } from '../../app.js';
-import { api, deviceToken, pilotConfig } from '../api.js';
+import { api, deviceToken, pilotConfig, localService } from '../api.js';
 import { openSession } from '../session.js';
 import { kebbiSays, pinPad, errorLine, hello } from '../ui.js';
 import { switchMode } from '../../mode.js';
@@ -13,9 +13,13 @@ const KIND = 'kcp.kind';
 const STEPS = { find: 'お顔を枠に合わせてください', near: 'もう少し近づいてください', far: '少し離れてください', many: 'お一人だけで写ってください', hold: 'そのまま、正面を見てください', 'turn-left': 'ゆっくり、左を向いてください', 'turn-right': 'ゆっくり、右を向いてください', front: '正面に戻してください', done: '読み取りました' };
 const CUES = { 'turn-left': 'face_turn', 'turn-right': 'face_turn', front: 'face_front' };
 
-export async function loginView(main) {
+/** 端末の中だけで動く時は、登録の画面を出さずに、そのまま始められるようにする。 */
+export async function enterHere() { deviceToken.set(await (await localService()).enter('この端末')); }
+
+export async function loginView(main, again = false) {
   const cfg = await pilotConfig();
-  if (!deviceToken.get()) return registerView(main);
+  if (!deviceToken.get()) { if (!cfg.trial) return registerView(main); await enterHere(); }
+  const link = cfg.trial ? await (await localService()).info() : null;
   let kind = 'staff';
   try { if (localStorage.getItem(KIND) === 'resident') kind = 'resident'; } catch { /* 覚えられない端末 */ }
   let entry = null, camera = null, pad = null, leaving = false;
@@ -80,7 +84,7 @@ export async function loginView(main) {
   }
   function fail(e) {
     err.textContent = e.message;
-    if (e.code === 'device') { deviceToken.set(''); registerView(main, e.message); return; }
+    if (e.code === 'device') { deviceToken.set(''); if (!cfg.trial) return registerView(main, e.message); if (!again) return enterHere().then(() => app.go('/login')); }
     if (e.code === 'pin') guide('tablet_pin_wrong');
   }
   async function byFace() {
@@ -126,13 +130,16 @@ export async function loginView(main) {
     } finally { document.removeEventListener('visibilitychange', off); }
   }
 
+  const hint = link && !link.on ? h('p.k-trial', { hidden: true }, icon('info', 18), h('span', {}, h('b', {}, 'はじめから入っている、架空の名簿です。'), '職員は 0001・0002、利用者は 0001〜0006 で入れます。記録はこの端末の中だけに残ります。', '')) : null;
+  // まだつないでいない端末では、施設の名簿につなぐ入口を、番号を押す所の上に出す
+  const invite = link && !link.on && link.can ? h('a.k-invite', { href: '#/connect' }, icon('plug', 28), h('span', {}, h('b', {}, '施設の名簿で使う方は、こちら'), h('small', {}, 'はじめの1回だけ、番号を入れてGoogleドライブに接続します')), icon('next', 22)) : link?.broken ? h('a.k-invite', { href: '#/connect' }, icon('info', 28), h('span', {}, h('b', {}, 'ドライブにつなぎ直してください'), h('small', {}, '名簿が入れ替わりました。番号をもう一度入れてください')), icon('next', 22)) : null;
   mount(main, h('section.k-login', {},
     h('header.k-login-top', {}, h('div', {}, h('b', {}, 'Kebbi Care'), siteName), h('button.link-btn', { type: 'button', onclick: () => switchMode('demo') }, 'デモモードへ')),
-    says.el, stage,
-    h('footer.k-login-foot', {}, cfg.trial ? h('p.k-trial', {}, icon('info', 18), h('span', {}, h('b', {}, '練習中です。'), '名簿と記録は架空で、この端末の中だけに残ります。職員は 0001・0002、利用者は 0001〜0006 で入れます。')) : null,
+    says.el, invite, stage,
+    h('footer.k-login-foot', {}, hint,
       h('div.k-links', {}, h('button.link-btn', { type: 'button', onclick: () => { unlockAudio(); say('pilot_login'); } }, icon('speaker', 18), 'Kebbiの案内を聞く'), h('a.link', { href: '#/mode' }, '使い方の選択に戻る')))));
   start();
-  api('/v1/entry').then((r) => { entry = r; siteName.textContent = r.site.name; if (main.isConnected && !camera && stage.querySelector('.k-ways')) start(); }).catch((e) => { if (e.code === 'device') fail(e); else { entry = { faces: {} }; err.textContent = e.message; } });
+  api('/v1/entry').then((r) => { entry = r; siteName.textContent = r.site.name; if (hint) hint.hidden = r.site.id !== 'trial-hidamari'; if (main.isConnected && !camera && stage.querySelector('.k-ways')) start(); }).catch((e) => { if (e.code === 'device') fail(e); else { entry = { faces: {} }; err.textContent = e.message; } });
   guide('pilot_login');
   return () => { closeScan(); pad?.dispose(); stop(); };
 }

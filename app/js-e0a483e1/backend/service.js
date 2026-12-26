@@ -45,7 +45,7 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     const t = await readToken(await key(), req.headers['x-kc-device'], 'dev', now());
     if (!t) throw fail(401, 'device', 'この端末は登録されていません。管理者から登録番号を受け取ってください。');
     const row = await state.get(`dev:${t.d}`); // 止めた端末をすぐに断るため、控えを使わない
-    if (!row || row.revoked || row.site !== t.s) throw fail(401, 'device', 'この端末の登録は取り消されています。管理者にお知らせください。');
+    if (!row || row.revoked || row.site !== t.s) throw fail(401, 'device', 'この端末の登録は取り消されています。管理者にお知らせください。', { revoked: !!row?.revoked });
     if (!await siteOf(t.s)) {
       // 使う名簿が、ほかの実行環境で切り替わった直後かもしれないので、1回だけ読み直す
       if ((memo.get('reread')?.until || 0) <= now()) { memo.set('reread', { value: 1, until: now() + 15000 }); repo.forgetBook?.(); forget('masters', 'photos', 'templates'); }
@@ -53,16 +53,18 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     }
     return { id: t.d, site: t.s, label: row.label };
   }
-  async function session(req, { admin = false, staff = false } = {}) {
+  // link … 「Googleドライブに接続する」を押した端末からの呼び出し。職員のログインは端末の中で済んでいる
+  async function session(req, { admin = false, staff = false, link = admin } = {}) {
     const dev = await device(req);
     const t = await readToken(await key(), String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''), 'ses', now());
     if (!t || t.d !== dev.id || t.s !== dev.site) throw fail(401, 'login', 'もう一度ログインしてください。');
-    const who = await person(t.k, t.u, t.s);
+    if (t.k === 'link' && !link) throw fail(403, 'scope', 'この機能は、職員のログインが必要です。');
+    const who = t.k === 'link' ? { staff_id: t.u, display_name: dev.label } : await person(t.k, t.u, t.s);
     if (!who) throw fail(401, 'login', 'この方は、いま名簿で使える状態ではありません。');
-    if (staff && t.k !== 'staff') throw fail(403, 'scope', '職員だけが使える機能です。');
+    if (staff && t.k !== 'staff' && t.k !== 'link') throw fail(403, 'scope', '職員だけが使える機能です。');
     const elevated = (t.a || 0) > now();
     if (admin && !elevated) throw fail(403, 'elevate', '管理コードを入れると使えます。');
-    const n = await state.incr(`rate:${t.u}:${Math.floor(now() / 60000)}`, 1, 2 * MIN);
+    const n = await state.incr(`rate:${t.u || t.d}:${Math.floor(now() / 60000)}`, 1, 2 * MIN);
     if (n > 240) throw fail(429, 'rate', '短い時間に操作が多すぎます。1分ほど待ってください。');
     // 権限（役割別）の表で決めたこと。表がない時は、全員がすべて使える
     const perm = t.k === 'staff' ? who.perm || null : null;
@@ -193,12 +195,46 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     return ok(await issue(s, s.dev, now() + opt.elevateMinutes * MIN * 1000));
   }
 
+  // ---------------------------------------------------------------- 端末の連携（管理DBの「Googleドライブに接続する」）
+  /** 端末の登録を確かめ、30分だけ使える引換券を出す。管理コードを添えた時だけ、管理の操作もできる。 */
+  async function linkOpen(req) {
+    const dev = await device(req);
+    const b = body(req);
+    let admin = 0;
+    if (b.code !== undefined) {
+      await lock(`adm:${dev.id}`, opt.pinFails);
+      if (!await sameSecret(String(b.code || ''), (await secrets()).adminCode)) { await miss(`adm:${dev.id}`); throw fail(401, 'code', '管理コードが違います。'); }
+      admin = now() + opt.elevateMinutes * MIN * 1000;
+    }
+    const who = /^[A-Z]\d{1,6}$/.test(b.actor || '') ? await person('staff', b.actor, dev.site) : null;
+    const exp = now() + opt.elevateMinutes * MIN * 1000;
+    // 自動の更新は30分ごとに引換券を取り直すので、管理の操作を開いた時だけを操作の記録に残す
+    if (admin) await audit(dev.site, who?.staff_id || '', dev.id, 'admin_open', { device: dev.label });
+    const site = await siteOf(dev.site);
+    return ok({ session: await signToken(await key(), { t: 'ses', k: 'link', u: who?.staff_id || '', s: dev.site, d: dev.id, a: admin, exp }), expires: new Date(exp).toISOString(), admin_until: admin ? new Date(admin).toISOString() : null, site: { id: site.site_id, name: site.name }, features: await features() });
+  }
+  /** この拠点の名簿と、同意のある方のお顔の数値。写真そのもの・備考・連絡方法は渡さない。 */
+  async function linkRoster(req) {
+    const s = await session(req, { link: true });
+    if (s.k !== 'link') throw fail(403, 'scope', 'この機能は、つないだ端末だけが使えます。');
+    const [m, templates, photos] = await Promise.all([masters(), cached('templates', 60, () => repo.templates()), cached('photos', 60, () => repo.photos())]);
+    const residents = m.residents.filter((r) => r.site_id === s.s).map((r) => pick(r, ['resident_id', 'site_id', 'display_name', 'speech_name', 'aliases', 'care_level', 'active', 'consent', 'own_pin', 'kana', 'from', 'to', 'check']));
+    const staff = m.staff.filter((x) => x.site_id === s.s || x.all_sites).map((x) => ({ ...pick(x, ['staff_id', 'display_name', 'role', 'job', 'duty', 'perm', 'work', 'all_sites', 'active', 'own_pin', 'from', 'to']), site_id: s.s }));
+    const faces = {}, seen = [];
+    for (const [kind, list, id] of [['staff', staff, 'staff_id'], ['resident', residents, 'resident_id']]) for (const p of list) {
+      if (kind === 'resident' && opt.residentFaceNeedsConsent && p.consent === false) continue;
+      const k = `${kind}:${p[id]}`, t = templates[k], f = photos.find((x) => x.kind === kind && x.id === p[id]);
+      if (p.active && t?.descriptor && f?.version === t.version) { faces[k] = { version: t.version, descriptor: t.descriptor }; seen.push({ file_id: '', kind, id: p[id], version: t.version }); }
+    }
+    return ok({ masters: { sites: [pick(await siteOf(s.s), ['site_id', 'name', 'kind'])], residents, staff, warnings: [], roles: m.roles || [], terms: m.terms || [], trying: !!m.trying, book: { name: m.book?.name || '', use: m.book?.use || 'real' } }, templates: faces, photos: seen, features: await features() });
+  }
+
   // ---------------------------------------------------------------- 名簿と記録
   const llmSetting = async () => ({ mode: 'mock', faults: false, confirm: true, ...(await cached('cfg:llm', 20, () => state.get('cfg:llm')) || {}) });
   const sttSetting = async () => ({ on: false, ...(await cached('cfg:stt', 20, () => state.get('cfg:stt')) || {}) });
   async function features() {
     const [llm, stt, sec, m] = await Promise.all([llmSetting(), sttSetting(), secrets(), masters()]);
-    return { trial: opt.trial, trying: !!m.trying, drive: repo.kind, llm: { mode: llm.mode, confirm: llm.mode === 'real' && llm.confirm !== false, faults: llm.mode === 'mock' && !!llm.faults, model: llm.mode === 'real' ? opt.llmModel : llm.mode === 'mock' ? MOCK_MODEL : '' }, stt: stt.on && sec.llmKey ? 'gateway' : opt.allowBrowserStt ? 'browser' : 'manual', version: API_VERSION, prompt: PROMPT_VERSION };
+    return { trial: opt.trial, trying: !!m.trying, drive: repo.kind, llm: { mode: llm.mode, confirm: llm.mode === 'real' && llm.confirm !== false, faults: llm.mode === 'mock' && !!llm.faults, model: llm.mode === 'real' ? opt.llmModel : llm.mode === 'mock' ? MOCK_MODEL : '' }, stt: stt.on && sec.llmKey ? 'gateway' : opt.allowBrowserStt || m.trying ? 'browser' : 'manual', version: API_VERSION, prompt: PROMPT_VERSION };
   }
   async function bootstrap(req) {
     const s = await session(req);
@@ -215,7 +251,7 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
   }
   const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] != null && o[k] !== '').map((k) => [k, o[k]]));
   async function readOps(req) {
-    const s = await session(req);
+    const s = await session(req, { link: true });
     const since = Math.max(0, Math.floor(Number(req.query.since) || 0));
     const out = await readTail(s.s, since);
     // 利用者としてのログインでは、本人の健康チェックの回数（出題の順番）だけを渡す
@@ -225,16 +261,20 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     return ok(out);
   }
   async function writeOps(req) {
-    const s = await session(req);
+    const s = await session(req, { link: true });
+    const link = s.k === 'link';
     const list = body(req).ops;
     if (!Array.isArray(list) || !list.length || list.length > 100) throw fail(400, 'request', '送信内容を確認できません。');
     const m = await masters();
     const accepted = [], rejected = [];
     for (const o of list) {
-      const reason = checkOp(o, { site: s.s, kind: s.k, id: s.u, admin: s.elevated, residents: m.residents, staff: m.staff });
+      // つないだ端末からは、その端末で記録した全員の分が届く。1件ずつ、記録した人の資格で確かめる
+      const kind = link ? (o?.actor ? 'staff' : 'resident') : s.k, rid = o?.data?.resident_id;
+      const reason = checkOp(o, { site: s.s, kind, id: link ? o?.actor || rid : s.u, admin: s.elevated, residents: m.residents, staff: m.staff })
+        || (link && kind === 'resident' && rid && !m.residents.some((r) => r.resident_id === rid && r.site_id === s.s) ? '利用者が名簿にありません' : '');
       if (reason) rejected.push({ op: o?.op, reason });
       // 電波が切れている間に別の職員が入れた記録も届ける。誰の端末操作で送られたかを残す
-      else accepted.push({ op: o.op, at: o.at, type: o.type, actor: s.k === 'resident' ? '' : o.actor, dev: s.dev.id, ...(s.k === 'staff' && o.actor && o.actor !== s.u ? { via: s.u } : {}), data: o.data });
+      else accepted.push({ op: o.op, at: o.at, type: o.type, actor: kind === 'resident' ? '' : o.actor, dev: s.dev.id, ...(s.k === 'staff' && o.actor && o.actor !== s.u ? { via: s.u } : {}), data: o.data });
     }
     // 返事だけが届かず、端末が同じ出来事を送り直した時に、表に同じ行を2つ作らない
     const mark = (o) => `op:${s.s}.${o.op}`;
@@ -246,14 +286,14 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
 
   // ---------------------------------------------------------------- 録音
   async function audioStart(req) {
-    const s = await session(req);
+    const s = await session(req, { link: true });
     const b = body(req);
     if (!/^[\w-]{4,80}$/.test(b.id || '') || !/^audio\/(webm|mp4|ogg|mpeg|wav|aac)/.test(b.mime || '') || !Number.isSafeInteger(b.size) || b.size < 1 || b.size > 60 * 1024 * 1024) throw fail(400, 'request', '録音の形式か大きさを確認してください。');
     const handle = await repo.audioStart({ site: s.s, siteName: (await siteOf(s.s)).name, id: b.id, mime: b.mime.split(';')[0], size: b.size });
     return ok({ upload: await seal(await key(), { h: handle, s: s.s, size: b.size, exp: now() + 6 * HOUR * 1000 }) });
   }
   async function audioChunk(req) {
-    const s = await session(req);
+    const s = await session(req, { link: true });
     const u = await unseal(await key(), req.headers['x-kc-upload']);
     if (!u || u.s !== s.s || u.exp < now()) throw fail(400, 'request', '録音の送信をやり直してください。');
     const from = Number(req.query.from), bytes = req.body || new Uint8Array();
@@ -261,7 +301,7 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     return ok(await repo.audioChunk(u.h, from, bytes));
   }
   async function audioRead(req, id) {
-    const s = await session(req, { staff: true });
+    const s = await session(req, { staff: true, link: true });
     if (s.perm?.raw === false) throw fail(403, 'scope', '原文と録音を見られる役割ではありません。');
     const from = Math.max(0, Number(req.query.from) || 0);
     const a = await repo.audioRead(s.s, id, from, 3 * 1024 * 1024);
@@ -296,12 +336,12 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
       throw e;
     }
   }
-  const aiRate = async (s) => { if (await state.incr(`ai:${s.u}:${Math.floor(now() / 60000)}`, 1, 2 * MIN) > 12 || await state.incr(`ai:${s.s}:${Math.floor(now() / 60000)}`, 1, 2 * MIN) > 120) throw problem('llm_rate_limited', 429); };
+  const aiRate = async (s) => { if (await state.incr(`ai:${s.u || s.d}:${Math.floor(now() / 60000)}`, 1, 2 * MIN) > 12 || await state.incr(`ai:${s.s}:${Math.floor(now() / 60000)}`, 1, 2 * MIN) > 120) throw problem('llm_rate_limited', 429); };
   function checkText(text, tokens) {
     if (!Array.isArray(tokens) || !tokens.length || tokens.length > 100 || tokens.some((t) => !/^R\d{2,4}$/.test(t) || !String(text).includes(`[${t}]`)) || findLeaks(text).length) throw problem('privacy_block', 400);
   }
   async function summarize(req) {
-    const s = await session(req, { staff: true });
+    const s = await session(req, { staff: true, link: true });
     const { text, tokens } = body(req);
     checkText(text, tokens);
     await aiRate(s);
@@ -309,7 +349,7 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     return ok({ results, model, mode, prompt_version, usage, ms });
   }
   async function healthSummary(req) {
-    const s = await session(req);
+    const s = await session(req, { link: true });
     const { answers } = body(req);
     if (!validAnswers(answers)) throw problem('privacy_block', 400);
     await aiRate(s);
@@ -319,7 +359,7 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
   // 無音の時に音声認識が作りがちな決まり文句は、話した内容として扱わない
   const PHANTOM = /^(?:ご視聴ありがとうございました|ご清聴ありがとうございました|チャンネル登録[^。]*|字幕[^。]*|最後までご視聴[^。]*|おやすみなさい|はい)[。.！!]*$/;
   async function transcribe(req) {
-    const s = await session(req);
+    const s = await session(req, { link: true });
     const [set, sec] = await Promise.all([sttSetting(), secrets()]);
     if (!set.on || !sec.llmKey) throw fail(501, 'stt_off', '音声の文字起こしは、まだつながっていません。');
     if (!req.body?.length || req.body.length > 5 * 1024 * 1024) throw fail(413, 'size', '録音が長すぎます。');
@@ -539,6 +579,7 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     'POST /v1/device/register': registerDevice,
     'GET /v1/entry': async (req) => { const d = await device(req); const [staff, resident] = await Promise.all([facePeople('staff', d.site), facePeople('resident', d.site)]); return ok({ site: { id: d.site, name: (await siteOf(d.site)).name }, label: d.label, faces: { staff: staff.some((p) => p.descriptors.length), resident: resident.some((p) => p.descriptors.length) } }); },
     'POST /v1/auth/face': loginFace, 'POST /v1/auth/pin': loginPin, 'POST /v1/auth/confirm': confirm, 'POST /v1/auth/elevate': elevate,
+    'POST /v1/link/open': linkOpen, 'GET /v1/link/roster': linkRoster,
     'GET /v1/bootstrap': bootstrap, 'GET /v1/ops': readOps, 'POST /v1/ops': writeOps,
     'POST /v1/audio/start': audioStart, 'PUT /v1/audio/chunk': audioChunk,
     'POST /v1/ai/summarize': summarize, 'POST /v1/ai/health': healthSummary, 'POST /v1/ai/stt': transcribe,
@@ -568,6 +609,6 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     log({ path: req.path.replace(/\/v1\/audio\/[^/]{12,}/, '/v1/audio/*'), method: req.method, status: res.status, ms: now() - t0, code: res.json?.code });
     return res;
   }
-  return { handle, issueCode, ready: () => repo.setup() };
+  return { handle, issueCode, ready: () => repo.setup(), refresh: () => memo.clear() };
 }
 export { opTarget };

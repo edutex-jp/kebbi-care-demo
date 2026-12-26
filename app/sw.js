@@ -1,35 +1,35 @@
 // オフラインでも画面が開けるよう、アプリ本体だけをキャッシュする（記録データはIndexedDB）。
-const CACHE = 'kcm-v54-modes';
+const CACHE = 'kcm-v55-modes';
 // 音声は中身が変わった時だけ取り直す（画面だけの更新で、数MBを毎回取り直さない）。末尾は音声ファイルの指紋で、tests/release.test.js が照合する。
 const VOICE = 'kcm-voice-0148fb0633';
 // 顔を読み取る部品（約8MB）は、初めて使う時に取り、版が変わるまで取り直さない。
 const FACE = 'kcm-face-1.7.15';
 const ASSETS = [
-  './', './index.html', './css-165fb554/app.css', './css-165fb554/pilot.css', './manifest.webmanifest',
+  './', './index.html', './css-e0a483e1/app.css', './css-e0a483e1/pilot.css', './manifest.webmanifest',
   './assets/icon.svg', './assets/icon-192.png', './assets/icon-512.png', './assets/icons/maskable-192.png', './assets/icons/maskable-512.png',
-  './assets/icons/apple-touch-icon.png', './assets/icons/favicon-32.png', './assets/img/qr-app.png', './assets/img/kebbi-guide.webp', './assets/voice/cues-165fb554.json',
+  './assets/icons/apple-touch-icon.png', './assets/icons/favicon-32.png', './assets/img/qr-app.png', './assets/img/kebbi-guide.webp', './assets/voice/cues-e0a483e1.json',
   './assets/video/intro-poster.jpg', './assets/video/world-poster.webp',
-  './js-165fb554/adapters/ai.js', './js-165fb554/adapters/answer-voice.js', './js-165fb554/adapters/concierge.js', './js-165fb554/adapters/gateway.js', './js-165fb554/adapters/output.js',
-  './js-165fb554/adapters/recorder.js', './js-165fb554/adapters/speech.js', './js-165fb554/adapters/vitals.js', './js-165fb554/adapters/voice-profile.js', './js-165fb554/app.js',
-  './js-165fb554/backend/crypto.js', './js-165fb554/backend/llm.js', './js-165fb554/backend/local-repo.js', './js-165fb554/backend/mock-medllm.js', './js-165fb554/backend/service.js',
-  './js-165fb554/backend/trial-seed.js', './js-165fb554/core/ai-guard.js', './js-165fb554/core/answers.js', './js-165fb554/core/care-export.js', './js-165fb554/core/categories.js',
-  './js-165fb554/core/csv.js', './js-165fb554/core/day-care.js', './js-165fb554/core/demo.js', './js-165fb554/core/face-match.js', './js-165fb554/core/family-note.js',
-  './js-165fb554/core/health-draft.js', './js-165fb554/core/important.js', './js-165fb554/core/inquiry.js', './js-165fb554/core/kasan.js', './js-165fb554/core/language.js',
-  './js-165fb554/core/life-scan.js', './js-165fb554/core/mask.js', './js-165fb554/core/minutes.js', './js-165fb554/core/names.js', './js-165fb554/core/notes.js',
-  './js-165fb554/core/ops.js', './js-165fb554/core/plans.js', './js-165fb554/core/privacy.js', './js-165fb554/core/questions.js', './js-165fb554/core/roster-sheet.js',
-  './js-165fb554/core/rppg.js', './js-165fb554/core/stt-merge.js', './js-165fb554/core/summarizer.js', './js-165fb554/core/visit.js', './js-165fb554/core/vital-series.js', './js-165fb554/core/xlsx-read.js',
-  './js-165fb554/main.js', './js-165fb554/mode.js', './js-165fb554/pilot/ai.js', './js-165fb554/pilot/api.js', './js-165fb554/pilot/face.js',
-  './js-165fb554/pilot/families.js', './js-165fb554/pilot/features.js', './js-165fb554/pilot/session.js', './js-165fb554/pilot/sync.js', './js-165fb554/pilot/trial-info.js',
-  './js-165fb554/pilot/trial.js', './js-165fb554/pilot/ui.js', './js-165fb554/pilot/views/connect.js', './js-165fb554/pilot/views/home.js', './js-165fb554/pilot/views/login.js', './js-165fb554/pilot/views/master.js',
-  './js-165fb554/pilot/views/mode.js', './js-165fb554/pilot/views/register.js', './js-165fb554/pilot/views/roster.js', './js-165fb554/settings.js', './js-165fb554/store.js',
-  './js-165fb554/ui/avatar.js', './js-165fb554/ui/charts.js', './js-165fb554/ui/demo-start.js', './js-165fb554/ui/dictate.js', './js-165fb554/ui/dom.js',
-  './js-165fb554/ui/illust.js', './js-165fb554/ui/install.js', './js-165fb554/ui/intro.js', './js-165fb554/ui/movie.js', './js-165fb554/ui/print.js',
-  './js-165fb554/ui/tour.js', './js-165fb554/ui/vital-check.js', './js-165fb554/ui/vital-panel.js', './js-165fb554/ui/voice-picker.js', './js-165fb554/ui/wake-lock.js',
-  './js-165fb554/version.js', './js-165fb554/views/about.js', './js-165fb554/views/admin.js', './js-165fb554/views/board.js', './js-165fb554/views/caresoft.js',
-  './js-165fb554/views/daycare.js', './js-165fb554/views/family.js', './js-165fb554/views/handoff.js', './js-165fb554/views/home.js', './js-165fb554/views/important.js',
-  './js-165fb554/views/inquiry.js', './js-165fb554/views/kaizen.js', './js-165fb554/views/kasan.js', './js-165fb554/views/language.js', './js-165fb554/views/login.js', './js-165fb554/views/people.js',
-  './js-165fb554/views/receive.js', './js-165fb554/views/resident.js', './js-165fb554/views/shared.js', './js-165fb554/views/tablet.js', './js-165fb554/views/trust.js',
-  './js-165fb554/views/visit.js',
+  './js-e0a483e1/adapters/ai.js', './js-e0a483e1/adapters/answer-voice.js', './js-e0a483e1/adapters/concierge.js', './js-e0a483e1/adapters/gateway.js', './js-e0a483e1/adapters/output.js',
+  './js-e0a483e1/adapters/recorder.js', './js-e0a483e1/adapters/speech.js', './js-e0a483e1/adapters/vitals.js', './js-e0a483e1/adapters/voice-profile.js', './js-e0a483e1/app.js',
+  './js-e0a483e1/backend/crypto.js', './js-e0a483e1/backend/llm.js', './js-e0a483e1/backend/local-repo.js', './js-e0a483e1/backend/mock-medllm.js', './js-e0a483e1/backend/service.js',
+  './js-e0a483e1/backend/trial-seed.js', './js-e0a483e1/core/ai-guard.js', './js-e0a483e1/core/answers.js', './js-e0a483e1/core/care-export.js', './js-e0a483e1/core/categories.js',
+  './js-e0a483e1/core/csv.js', './js-e0a483e1/core/day-care.js', './js-e0a483e1/core/demo.js', './js-e0a483e1/core/face-match.js', './js-e0a483e1/core/family-note.js',
+  './js-e0a483e1/core/health-draft.js', './js-e0a483e1/core/important.js', './js-e0a483e1/core/inquiry.js', './js-e0a483e1/core/kasan.js', './js-e0a483e1/core/language.js',
+  './js-e0a483e1/core/life-scan.js', './js-e0a483e1/core/mask.js', './js-e0a483e1/core/minutes.js', './js-e0a483e1/core/names.js', './js-e0a483e1/core/notes.js',
+  './js-e0a483e1/core/ops.js', './js-e0a483e1/core/plans.js', './js-e0a483e1/core/privacy.js', './js-e0a483e1/core/questions.js', './js-e0a483e1/core/roster-sheet.js',
+  './js-e0a483e1/core/rppg.js', './js-e0a483e1/core/stt-merge.js', './js-e0a483e1/core/summarizer.js', './js-e0a483e1/core/visit.js', './js-e0a483e1/core/vital-series.js', './js-e0a483e1/core/xlsx-read.js',
+  './js-e0a483e1/main.js', './js-e0a483e1/mode.js', './js-e0a483e1/pilot/ai.js', './js-e0a483e1/pilot/api.js', './js-e0a483e1/pilot/face.js',
+  './js-e0a483e1/pilot/families.js', './js-e0a483e1/pilot/features.js', './js-e0a483e1/pilot/session.js', './js-e0a483e1/pilot/sync.js', './js-e0a483e1/pilot/trial-info.js',
+  './js-e0a483e1/pilot/local.js', './js-e0a483e1/pilot/ui.js', './js-e0a483e1/pilot/views/connect.js', './js-e0a483e1/pilot/views/drive-card.js', './js-e0a483e1/pilot/views/home.js', './js-e0a483e1/pilot/views/link.js', './js-e0a483e1/pilot/views/login.js', './js-e0a483e1/pilot/views/master.js',
+  './js-e0a483e1/pilot/views/mode.js', './js-e0a483e1/pilot/views/register.js', './js-e0a483e1/pilot/views/roster.js', './js-e0a483e1/settings.js', './js-e0a483e1/store.js',
+  './js-e0a483e1/ui/avatar.js', './js-e0a483e1/ui/charts.js', './js-e0a483e1/ui/demo-start.js', './js-e0a483e1/ui/dictate.js', './js-e0a483e1/ui/dom.js',
+  './js-e0a483e1/ui/illust.js', './js-e0a483e1/ui/install.js', './js-e0a483e1/ui/intro.js', './js-e0a483e1/ui/movie.js', './js-e0a483e1/ui/print.js',
+  './js-e0a483e1/ui/tour.js', './js-e0a483e1/ui/vital-check.js', './js-e0a483e1/ui/vital-panel.js', './js-e0a483e1/ui/voice-picker.js', './js-e0a483e1/ui/wake-lock.js',
+  './js-e0a483e1/version.js', './js-e0a483e1/views/about.js', './js-e0a483e1/views/admin.js', './js-e0a483e1/views/board.js', './js-e0a483e1/views/caresoft.js',
+  './js-e0a483e1/views/daycare.js', './js-e0a483e1/views/family.js', './js-e0a483e1/views/handoff.js', './js-e0a483e1/views/home.js', './js-e0a483e1/views/important.js',
+  './js-e0a483e1/views/inquiry.js', './js-e0a483e1/views/kaizen.js', './js-e0a483e1/views/kasan.js', './js-e0a483e1/views/language.js', './js-e0a483e1/views/login.js', './js-e0a483e1/views/people.js',
+  './js-e0a483e1/views/receive.js', './js-e0a483e1/views/resident.js', './js-e0a483e1/views/shared.js', './js-e0a483e1/views/tablet.js', './js-e0a483e1/views/trust.js',
+  './js-e0a483e1/views/visit.js',
 ];
 // このアプリの静的資産だけを扱う。更新時は旧キャッシュの部分取得を混在させない。
 const urlFor = path => new URL(path, self.registration.scope).href;
@@ -72,7 +72,7 @@ async function media(request) {
 // 電波の弱い所でも Kebbi の声のまま使えるよう、手の空いた時に案内の音声をまとめて取っておく（画面側から頼まれた時だけ）。
 async function warmVoice() {
   const cache = await caches.open(VOICE);
-  const list = await (await (await caches.open(CACHE)).match(urlFor('./assets/voice/cues-165fb554.json')))?.json();
+  const list = await (await (await caches.open(CACHE)).match(urlFor('./assets/voice/cues-e0a483e1.json')))?.json();
   const urls = Object.keys(list?.cues || {}).map(key => urlFor('./assets/voice/announcer-kebbi/' + key + '.mp3'));
   for (let i = 0; i < urls.length; i += 3) {
     await Promise.all(urls.slice(i, i + 3).map(async url => {

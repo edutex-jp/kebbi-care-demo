@@ -1,7 +1,9 @@
 // つなぎ先：Googleドライブ・医療LLM・音声の文字起こし・登録した端末。今どこにつながっているかを、そのまま見せる。
 import { h, mount, icon, toast, modal, fmt } from '../../ui/dom.js';
 
-import { api, messageOf, trialService } from '../api.js';
+import { api, messageOf, localService } from '../api.js';
+import { features } from '../features.js';
+import { updateNow } from './drive-card.js';
 import { adminGate } from '../ui.js';
 import { adminOpen, closeSession } from '../session.js';
 import { setFeatures } from '../features.js';
@@ -24,7 +26,7 @@ export async function connectView(body) {
       d.ok ? h('p', {}, `${d.name}　／　職員 ${d.staff}人・利用者 ${d.residents}人・拠点 ${d.sites}か所`) : h('p.err', {}, d.error),
       g && d.ok && !d.shared ? h('p.caution', {}, icon('info', 18), 'フォルダが「共有ドライブ」の外にあります。サービスアカウントでは、録音や写真を新しく保存できません。') : null,
       d.links?.length ? h('div.k-smalls', {}, d.links.map((l) => h('a.k-small', { href: l.url, target: '_blank', rel: 'noopener noreferrer' }, icon('next', 20), h('span', {}, l.label)))) : null,
-      h('div.row-actions', {}, h('button.btn.small', { type: 'button', onclick: async (e) => { e.currentTarget.disabled = true; const ok = await syncNow(); toast(ok ? '記録をそろえました' : syncState.message, ok ? 'ok' : 'error'); load(); } }, icon('sync', 18), 'いま同期する'),
+      h('div.row-actions', {}, h('button.btn.small', { type: 'button', onclick: async (e) => { e.currentTarget.disabled = true; if (features.link?.on) { await updateNow(); return load(); } const ok = await syncNow(); toast(ok ? '記録をそろえました' : syncState.message, ok ? 'ok' : 'error'); load(); } }, icon('sync', 18), 'いま同期する'),
         g ? h('button.btn.ghost.small', { type: 'button', onclick: async (e) => { e.currentTarget.disabled = true; try { await api('/v1/admin/setup', { method: 'POST', json: {}, timeout: 90000 }); toast('フォルダと表を用意しました'); } catch (x) { toast(x.message, 'error'); } load(); } }, 'フォルダと表を用意する') : null),
       syncState.failed.length ? h('div.k-warns', {}, h('b', {}, `ドライブが受け付けなかった記録が${syncState.failed.length}件あります`), h('ul', {}, syncState.failed.slice(0, 10).map((f) => h('li', {}, `${fmt.dt(f.at)}　${f.rejected}`)))) : null);
   }
@@ -77,17 +79,17 @@ export async function connectView(body) {
       try {
         const r = await api('/v1/admin/device-code', { method: 'POST', json: { label: name.value.trim() } });
         const code = `${r.code.slice(0, 4)}-${r.code.slice(4)}`;
-        await modal('この番号を、足したい端末に入れてください', h('div.k-code-show', {}, h('b', {}, code), h('p', {}, '1回だけ使えます。24時間で切れます。'), h('p', {}, '足したい端末で ', h('b', {}, location.host), ' を開き、「実証モード」を選ぶと、番号を入れる画面が出ます。')), [{ label: '閉じる', value: null, kind: 'primary' }]);
+        await modal('この番号を、足したい端末に入れてください', h('div.k-code-show', {}, h('b', {}, code), h('p', {}, '1回だけ使えます。24時間で切れます。'), h('ol.k-howto', {}, h('li', {}, '足したい端末で ', h('b', {}, location.host), ' を開く'), h('li', {}, '「実証モード」→「施設の名簿で使う方は、こちら」を押す'), h('li', {}, 'この番号を入れて「接続する」を押す'))), [{ label: '閉じる', value: null, kind: 'primary' }]);
       } catch (e) { toast(e.message, 'error'); }
       load();
     };
     return h('section.card', {}, h('div.card-head', {}, h('h2', {}, icon('phone', 24), '登録した端末'), h('button.btn.primary.small', { type: 'button', onclick: add }, '端末を足す')),
-      h('p', {}, '職員番号はほかの人も知っている番号なので、登録した端末からだけ入れるようにしています。なくした端末は、すぐに止めてください。'),
+      h('p', {}, '施設の名簿と記録は、番号を入れてつないだ端末にだけ届きます。職員には、管理コードではなく、ここで出す登録番号を渡してください。なくした端末は、すぐに止めてください（次に開いた時に、中の名簿と記録が消えます）。'),
       h('ul.k-roster', {}, s.devices.map((d) => h('li', {}, h('div.k-who', {}, h('b', {}, d.label), h('small', {}, `${fmt.dt(d.at)} に登録`)), d.here ? h('span.pill.ok', {}, 'この端末') : null, h('div.k-row-btns', {}, h('button.btn.ghost.small', { type: 'button', onclick: async () => { if (!await modal(`「${d.label}」を止めますか？`, h('p', {}, d.here ? 'いま使っているこの端末です。止めると、もう一度登録するまで使えません。' : 'この端末からは、すぐに使えなくなります。'), [{ label: 'やめる', value: false, kind: 'ghost' }, { label: '止める', value: true, kind: 'danger' }])) return; try { await api('/v1/admin/device-revoke', { method: 'POST', json: { id: d.id } }); toast('端末を止めました'); } catch (e) { toast(e.message, 'error'); } load(); } }, '止める'))))));
   }
   function trial() {
     if (!s.features.trial) return null;
-    return h('section.card', {}, h('h2', {}, '練習のデータ'), h('p', {}, '練習で入れた記録・名簿・顔写真を消して、最初の状態に戻します。この端末の中だけの操作です。'), h('button.btn.danger', { type: 'button', onclick: async () => { if (!await modal('練習のデータを消しますか？', h('p', {}, '撮ったお顔の写真も消えます。'), [{ label: 'やめる', value: false, kind: 'ghost' }, { label: '消す', value: true, kind: 'danger' }])) return; await closeSession({ send: false }); await (await trialService()).reset(); try { localStorage.removeItem('kcp.device'); } catch { /* noop */ } location.reload(); } }, '最初の状態に戻す'));
+    return h('section.card', {}, h('h2', {}, '練習のデータ'), h('p', {}, '練習で入れた記録・名簿・顔写真を消して、最初の状態に戻します。この端末の中だけの操作です。'), h('button.btn.danger', { type: 'button', onclick: async () => { if (!await modal('練習のデータを消しますか？', h('p', {}, '撮ったお顔の写真も消えます。'), [{ label: 'やめる', value: false, kind: 'ghost' }, { label: '消す', value: true, kind: 'danger' }])) return; await closeSession({ send: false }); await (await localService()).reset(); try { localStorage.removeItem('kcp.device'); } catch { /* noop */ } location.reload(); } }, '最初の状態に戻す'));
   }
   const draw = () => mount(body, h('div.k-connect', {}, drive(), llm(), stt(), devices(), trial()));
   mount(body, h('div.card.thinking', {}, h('div.spinner'), h('p', {}, 'つなぎ先を確かめています…')));

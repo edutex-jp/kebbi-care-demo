@@ -24,6 +24,8 @@ import { isPilot, isDemo, mode, switchMode } from './mode.js';
 import { modeView } from './pilot/views/mode.js';
 import { loginView as pilotLoginView } from './pilot/views/login.js';
 import { registerView } from './pilot/views/register.js';
+import { linkView } from './pilot/views/link.js';
+import { startAuto } from './pilot/views/drive-card.js';
 import { pilotHomeView } from './pilot/views/home.js';
 import { syncChip } from './pilot/ui.js';
 import { closeSession, resumeSession } from './pilot/session.js';
@@ -64,7 +66,7 @@ export function setSession(s) {
 const routes = [
   [/^\/mode$/, modeView, { open: true }],
   [/^\/login$/, isPilot ? pilotLoginView : loginView, { open: true }],
-  ...(isPilot ? [[/^\/register(?:\/([\d-]+))?$/, registerView, { open: true }]] : []),
+  ...(isPilot ? [[/^\/register(?:\/([\d-]+))?$/, registerView, { open: true }], [/^\/connect(?:\/([\d-]+))?$/, linkView, { open: true }]] : []),
   [/^\/install$/, installView, { open: true }],
   [/^\/about$/, aboutView, { open: true }],
   [/^\/contact$/, inquiryView, { open: true }],
@@ -247,6 +249,7 @@ const IDLE_MS = 20 * 60e3;
 async function startPilotData() {
   await app.refresh();
   await resumeSession();
+  startAuto();
   if (app.session?.role === 'staff' && !app.me()) await closeSession({ send: false });
   const quiet = () => !document.querySelector('.modal-wrap, .rec-card.on, .k-shoot') && !document.activeElement?.closest?.('input, textarea, select');
   // ほかの端末の記録が届いたら、一覧の画面だけを新しくする（入力中の画面は動かさない）
