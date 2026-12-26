@@ -143,6 +143,13 @@ export function readRoster(sheets, now = Date.now()) {
   for (const s of staff.filter((x) => x.active)) { const k = s.site_id + pinOf(s.staff_id); if (pins.has(k)) warnings.push(`職員 ${pins.get(k)} と ${s.staff_id} は番号の4桁が同じです。ログインの時に名前を選びます。`); else pins.set(k, s.staff_id); }
   return { sites, residents, staff, warnings, roles: rules?.roles || [], terms: readTerms(sheets[EXTRA_SHEETS.term]), common: readCommon(sheets[EXTRA_SHEETS.common]) };
 }
+/**
+ * 使用感の確認：拠点のIDと名前を別にする。記録・録音・端末の登録が、実証を始めた後のものと混ざらない。
+ * 実証を始めると拠点が替わるので、確認用の端末と記録は、そのまま続きには使えない。
+ */
+export const TRY = '（確認用）';
+export const tryId = (id) => `${id}-try`;
+export const forTry = (m) => ({ ...m, trying: true, sites: m.sites.map((s) => ({ ...s, site_id: tryId(s.site_id), name: `${s.name}${TRY}` })), residents: m.residents.map((r) => ({ ...r, site_id: tryId(r.site_id) })), staff: m.staff.map((s) => ({ ...s, site_id: tryId(s.site_id) })) });
 function skip(id) { return !text(id) || /架空|例/.test(id); }
 
 /** 顔写真のファイル名（S0001.jpg／0001.jpg／U001_山田.png）から、誰の写真かを決める。推測が必要な時は null。 */

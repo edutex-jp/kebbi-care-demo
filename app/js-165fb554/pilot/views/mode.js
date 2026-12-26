@@ -4,6 +4,7 @@ import { mode, switchMode } from '../../mode.js';
 import { kebbiSays } from '../ui.js';
 import { say, unlockAudio, stop } from '../../adapters/concierge.js';
 import { isStandalone } from '../../ui/install.js';
+import { pilotConfig } from '../api.js';
 
 export function modeView(main) {
   document.documentElement.classList.add('k-warm');
@@ -17,5 +18,13 @@ export function modeView(main) {
       card('demo', 'デモモード', '架空のデータで試す', ['ログインなしで体験できる', '記録はこの端末の中だけ', 'ご説明・ご紹介に'], mode === 'demo' ? '続ける' : 'デモモードを開く', 'demo')),
     h('p.k-foot', {}, '2つのモードの記録は、別々に保存されます。混ざることはありません。'),
     h('div.k-links', {}, h('button.link-btn', { type: 'button', onclick: () => { unlockAudio(); say('mode_intro'); } }, icon('speaker', 18), 'Kebbiの案内を聞く'), isStandalone() ? null : h('a.link', { href: '#/install' }, 'ホーム画面に追加する'))));
+  // 中継サーバーにつながっていない公開先では、実証モードは「練習」だと、選ぶ前に分かるようにする
+  pilotConfig().then((c) => {
+    const pilot = main.querySelector('.k-mode.pilot');
+    if (!c.trial || !pilot) return;
+    pilot.querySelector('b').textContent = '実証モード（練習）';
+    ['お顔か番号でログイン', '記録はこの端末の中だけ', 'マスタ登録シートも試せる'].forEach((t, i) => { pilot.querySelectorAll('li')[i].lastChild.textContent = t; });
+    if (c.drive) main.querySelector('.k-links')?.prepend(h('a.link', { href: `${c.drive}?mode=pilot` }, 'Googleドライブとつながる実証モードへ'));
+  }).catch(() => {});
   return () => { stop(); if (mode !== 'pilot') document.documentElement.classList.remove('k-warm'); };
 }

@@ -31,7 +31,9 @@ export async function pilotConfig() {
   const api = typeof c.pilotApi === 'string' ? c.pilotApi.replace(/\/+$/, '') : saved;
   if (api && !/^https:\/\/[a-z0-9.-]+(?::\d+)?$|^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(api)) throw new ApiError('config', 'つなぎ先の設定を確認してください（config.json）。');
   store.set(localStorage, 'kcp.api', api);
-  config = { api, trial: !api };
+  // 練習だけの公開先（GitHub Pages など）から、ドライブとつながる画面へ案内するアドレス
+  const drive = !api && /^https:\/\/[a-z0-9.-]+\/$/.test(c.pilotUrl || '') ? c.pilotUrl : '';
+  config = { api, trial: !api, drive };
   return config;
 }
 

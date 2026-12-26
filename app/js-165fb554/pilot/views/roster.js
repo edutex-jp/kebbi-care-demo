@@ -9,17 +9,17 @@ import { features } from '../features.js';
 import { openCamera, closeCamera } from '../../adapters/vitals.js';
 import { guide, say } from '../../adapters/concierge.js';
 
-const FACE = { ready: ['ok', 'お顔で入れます'], waiting: ['blue', '読み込み待ち'], failed: ['warn', '写真を撮り直す'], none: ['', '写真なし'], consent: ['warn', '同意の確認待ち'] };
+const FACE = { ready: ['ok', 'お顔で入れます'], waiting: ['blue', '読み込み待ち'], failed: ['warn', '写真を撮り直す'], none: ['', '写真なし'], consent: ['warn', '同意の確認待ち'], trying: ['', '確認中は撮りません'] };
 
 export async function rosterView(body) {
   if (!adminOpen()) return adminGate(body, '名簿・顔写真');
-  let list = [], warnings = [], tab = 'staff', q = '', busy = false;
+  let list = [], roles = [], warnings = [], tab = 'staff', q = '', busy = false;
   const alive = () => body.isConnected;
   const progress = h('p.muted', { role: 'status' });
 
   async function load(reload = false) {
     mount(body, h('div.card.thinking', {}, h('div.spinner'), h('p', {}, 'ドライブの名簿を読んでいます…')));
-    try { const r = await api(reload ? '/v1/admin/reload' : '/v1/admin/people', { method: reload ? 'POST' : 'GET', ...(reload ? { json: {} } : {}), timeout: 60000 }); list = r.people; warnings = r.warnings; if (reload) { await refreshMasters(); await app.refresh(); } }
+    try { const r = await api(reload ? '/v1/admin/reload' : '/v1/admin/people', { method: reload ? 'POST' : 'GET', ...(reload ? { json: {} } : {}), timeout: 60000 }); list = r.people; roles = r.roles || []; warnings = r.warnings; if (reload) { await refreshMasters(); await app.refresh(); } }
     catch (e) { if (alive()) { if (e.code === 'elevate') return adminGate(body, '名簿・顔写真'); mount(body, h('div.card', {}, h('p.err', {}, e.message), h('button.btn', { type: 'button', onclick: () => load() }, 'もう一度読む'))); } return; }
     if (!alive()) return;
     draw();
@@ -62,7 +62,7 @@ export async function rosterView(body) {
         h('ul.k-roster', {}, rows.map((p) => { const [cls, label] = FACE[p.face]; return h('li', { class: p.active ? '' : 'off' },
           h('div.k-who', {}, h('b', {}, p.name), h('small', {}, `${p.id}　ログイン番号 ${p.pin}${p.role ? `　${p.role}` : ''}${p.active ? '' : '　（利用期間の外）'}`), p.why ? h('small.k-why', {}, p.why) : null),
           h('span.pill', { class: cls }, label),
-          h('div.k-row-btns', {}, h('button.btn.small', { type: 'button', disabled: p.face === 'consent', onclick: () => shoot(p) }, icon('camera', 18), p.photo ? '撮り直す' : 'お顔を撮る'), h('button.btn.ghost.small', { type: 'button', onclick: () => edit(p) }, icon('edit', 18), '直す'), p.photo ? h('button.btn.ghost.small', { type: 'button', onclick: () => remove(p) }, '写真を消す') : null)); })),
+          h('div.k-row-btns', {}, h('button.btn.small', { type: 'button', disabled: ['consent', 'trying'].includes(p.face), onclick: () => shoot(p) }, icon('camera', 18), p.photo ? '撮り直す' : 'お顔を撮る'), h('button.btn.ghost.small', { type: 'button', onclick: () => edit(p) }, icon('edit', 18), '直す'), p.photo ? h('button.btn.ghost.small', { type: 'button', onclick: () => remove(p) }, '写真を消す') : null)); })),
         rows.length ? null : h('p.muted', {}, '当てはまる方がいません。')),
       h('div.card.k-privacy', {}, h('h3', {}, 'お顔の写真について'), h('ul.plain', {}, ['ご本人（利用者はご本人かご家族）に、ログインのために使うことを説明し、了解を得てから撮ってください。', '写真から作った数値も、個人情報として扱います。使わなくなった方の写真は「写真を消す」で消してください。', 'マスクや眼鏡で合わない時があります。その時は番号で入れます。'].map((t) => h('li', {}, t)))));
   }
@@ -70,11 +70,12 @@ export async function rosterView(body) {
   async function edit(p) {
     const kind = p?.kind || tab, staff = kind === 'staff';
     const f = { id: h('input', { type: 'text', value: p?.id || '', disabled: !!p, maxlength: 5, placeholder: staff ? 'S0012' : 'U012', autocapitalize: 'characters' }), name: h('input', { type: 'text', value: p?.name || '', maxlength: 40, placeholder: '山田 花子' }), extra: h('input', { type: 'text', value: (staff ? p?.job : p?.reading) || '', maxlength: 40, placeholder: staff ? '介護' : 'やまだ' }) };
+    const duty = staff && roles.length ? h('select', {}, h('option', { value: '' }, '選んでください'), roles.map((r) => h('option', { value: r, selected: r === p?.duty }, r))) : null;
     const err = errorLine();
-    const form = h('div', {}, h('label.field', {}, h('span', {}, staff ? '職員番号（英字1つ＋数字4桁）' : '利用者番号（英字1つ＋数字3桁）'), f.id), h('label.field', {}, h('span', {}, 'お名前（姓と名の間を空ける）'), f.name), h('label.field', {}, h('span', {}, staff ? '職種' : 'Kebbiが呼ぶ名前（ひらがな）'), f.extra), err);
+    const form = h('div', {}, h('label.field', {}, h('span', {}, staff ? '職員番号（英字1つ＋数字4桁）' : '利用者番号（英字1つ＋数字3桁）'), f.id), h('label.field', {}, h('span', {}, 'お名前（姓と名の間を空ける）'), f.name), h('label.field', {}, h('span', {}, staff ? '職種' : 'Kebbiが呼ぶ名前（ひらがな）'), f.extra), duty ? h('label.field', {}, h('span', {}, '役割（権限の表にあるもの）'), duty) : null, err);
     const ok = await modal(p ? `${p.name}さんを直す` : staff ? '職員を足す' : '利用者を足す', form, [{ label: 'やめる', value: false, kind: 'ghost' }, { label: '名簿に保存する', value: true, kind: 'primary' }]);
     if (!ok || !alive()) return;
-    try { await api('/v1/admin/people', { method: 'POST', json: { kind, id: f.id.value, name: f.name.value, [staff ? 'role' : 'reading']: f.extra.value, update: !!p }, timeout: 60000 }); await refreshMasters(); await app.refresh(); toast('名簿に保存しました'); load(); }
+    try { await api('/v1/admin/people', { method: 'POST', json: { kind, id: f.id.value, name: f.name.value, [staff ? 'role' : 'reading']: f.extra.value, ...(duty?.value ? { duty: duty.value } : {}), update: !!p }, timeout: 60000 }); await refreshMasters(); await app.refresh(); toast('名簿に保存しました'); load(); }
     catch (e) { toast(e.message, 'error'); }
   }
   async function remove(p) {
