@@ -44,7 +44,7 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
   async function device(req) {
     const t = await readToken(await key(), req.headers['x-kc-device'], 'dev', now());
     if (!t) throw fail(401, 'device', 'この端末は登録されていません。管理者から登録番号を受け取ってください。');
-    const row = await cached(`dev:${t.d}`, 30, () => state.get(`dev:${t.d}`));
+    const row = await state.get(`dev:${t.d}`); // 止めた端末をすぐに断るため、控えを使わない
     if (!row || row.revoked || row.site !== t.s) throw fail(401, 'device', 'この端末の登録は取り消されています。管理者にお知らせください。');
     if (!await siteOf(t.s)) throw fail(403, 'site', 'この端末の拠点が名簿にありません。管理者にお知らせください。');
     return { id: t.d, site: t.s, label: row.label };
@@ -226,7 +226,11 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
       // 電波が切れている間に別の職員が入れた記録も届ける。誰の端末操作で送られたかを残す
       else accepted.push({ op: o.op, at: o.at, type: o.type, actor: s.k === 'resident' ? '' : o.actor, dev: s.dev.id, ...(s.k === 'staff' && o.actor && o.actor !== s.u ? { via: s.u } : {}), data: o.data });
     }
-    if (accepted.length) await append(s.s, accepted, m);
+    // 返事だけが届かず、端末が同じ出来事を送り直した時に、表に同じ行を2つ作らない
+    const mark = (o) => `op:${s.s}.${o.op}`;
+    const known = await Promise.all(accepted.map((o) => state.get(mark(o)).catch(() => null)));
+    const fresh = accepted.filter((o, i) => !known[i] && accepted.findIndex((x) => x.op === o.op) === i);
+    if (fresh.length) { await append(s.s, fresh, m); await Promise.all(fresh.map((o) => state.set(mark(o), 1, 3 * DAY).catch(() => {}))); }
     return ok({ accepted: accepted.map((o) => o.op), rejected });
   }
 

@@ -1,5 +1,5 @@
 // オフラインでも画面が開けるよう、アプリ本体だけをキャッシュする（記録データはIndexedDB）。
-const CACHE = 'kcm-v50-modes';
+const CACHE = 'kcm-v51-modes';
 // 音声は中身が変わった時だけ取り直す（画面だけの更新で、数MBを毎回取り直さない）。末尾は音声ファイルの指紋で、tests/release.test.js が照合する。
 const VOICE = 'kcm-voice-0148fb0633';
 // 顔を読み取る部品（約8MB）は、初めて使う時に取り、版が変わるまで取り直さない。
