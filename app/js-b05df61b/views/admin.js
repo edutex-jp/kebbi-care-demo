@@ -1,6 +1,8 @@
 import { isPilot } from '../mode.js';
 import { maskForAi } from '../core/privacy.js';
 import { rosterView } from '../pilot/views/roster.js';
+import { masterView } from '../pilot/views/master.js';
+import { staffTab, fixBox, needsFix, waitingFix, rawText, seesRaw, residentLink, staffLink } from './people.js';
 import { connectView } from '../pilot/views/connect.js';
 import { adminGate } from '../pilot/ui.js';
 import { h, mount, icon, toast, fmt, download, modal } from '../ui/dom.js';
@@ -12,6 +14,7 @@ import { loadSettings, saveSettings, gatewayToken } from '../settings.js';
 import { gatewayHealth } from '../adapters/gateway.js';
 import { browserSttAvailable, speak } from '../adapters/speech.js';
 import { isExample, residentVitals } from '../core/vital-series.js';
+import { lifeScanDetails } from '../core/life-scan.js';
 import { face, itemsGrid } from './shared.js';
 import { guide } from '../adapters/concierge.js';
 import { playAudio } from '../adapters/recorder.js';
@@ -23,12 +26,13 @@ import { trustView } from './trust.js';
 const TABS = [
   ['dashboard', 'grid', 'ダッシュボード'],
   ['records', 'list', '記録一覧'],
-  ['residents', 'users', '利用者'],
+  ['residents', 'heart', '利用者'],
+  ['staff', 'users', '職員'],
   ['health', 'heart', '健康チェック'],
   ['kasan', 'doc', '加算レポート'],
   ['caresoft', 'plug', '介護ソフト連携'],
   ['trust', 'sparkle', 'AIの信頼性'],
-  ...(isPilot ? [['roster', 'users', '名簿・顔写真']] : []),
+  ...(isPilot ? [['master', 'db', 'マスター情報'], ['roster', 'camera', '名簿・顔写真']] : []),
   ['data', 'download', 'データ・CSV'],
   ['integrations', 'plug', isPilot ? 'つなぎ先と端末' : '外部API連携'],
   ['audit', 'shield', '操作ログ'],
@@ -37,12 +41,12 @@ const TABS = [
 const NEEDS = { health: 'health', caresoft: 'caresoft' }; // プランで出し分けるタブ
 export function adminView(main, tab = 'dashboard') {
   if (NEEDS[tab] && !app.has(NEEDS[tab])) return lockedView(NEEDS[tab])(main);
-  const view = { ...(isPilot ? { roster: rosterView } : {}), dashboard, records, residents, health, data, integrations: isPilot ? connectView : integrations, audit: auditView, kasan: kasanView, caresoft: caresoftView, trust: trustView }[tab] || dashboard;
+  const view = { ...(isPilot ? { roster: rosterView, master: masterView } : {}), dashboard, records, fix: (b) => records(b, 'fix'), residents, staff: staffTab, health, data, integrations: isPilot ? connectView : integrations, audit: auditView, kasan: kasanView, caresoft: caresoftView, trust: trustView }[tab] || dashboard;
   const body = h('div.admin-body');
   mount(main,
     h('section.admin-head', {},
       h('div', {}, h('h1', {}, '管理DB'), h('p', {}, `${app.site()?.name || ''}｜${isPilot ? 'ドライブと同期している記録' : '端末内の Care Memory（利用者IDで統合）'}`)),
-      h('nav.admin-tabs', { 'aria-label': '管理DBのメニュー' }, TABS.filter(([k]) => !NEEDS[k] || app.has(NEEDS[k])).map(([k, ic, label]) => h('a', { href: `#/admin/${k}`, class: k === tab ? 'active' : '', 'aria-current': k === tab ? 'page' : null }, icon(ic, 18), label)))),
+      h('nav.admin-tabs', { 'aria-label': '管理DBのメニュー' }, TABS.filter(([k]) => !NEEDS[k] || app.has(NEEDS[k])).map(([k, ic, label]) => h('a', { href: `#/admin/${k}`, class: k === (tab === 'fix' ? 'records' : tab) ? 'active' : '', 'aria-current': k === tab ? 'page' : null }, icon(ic, 18), label)))),
     body);
   if (tab === 'dashboard') guide('admin_intro');
   return view(body);
@@ -102,39 +106,49 @@ function dashboard(body) {
 const kpi = (label, val, unit, sub, cls = '') => h('div.kpi.card', { class: cls }, h('span', {}, label), h('b', {}, String(val), h('small', {}, unit)), h('small', {}, sub));
 
 // ---------------------------------------------------------------- 記録一覧
-function records(body) {
-  const f = { type: 'all', rid: 'all', q: '', days: 30 };
+function records(body, type = 'all') {
+  const f = { type, rid: 'all', sid: 'all', q: '', days: 30 };
+  const by = (r, id) => r.staff_id === id || r.operator === id || r.review?.staff_id === id || (r.playbacks || []).some((p) => p.staff_id === id);
+  const vitalText = (v) => (v.engine === 'life-scan-ez' ? lifeScanDetails(v) : [`脈拍 ${v.pulse_bpm ?? '—'}回/分`, v.systolic_bp ?? v.systolic ? `血圧 ${v.systolic_bp ?? v.systolic}/${v.diastolic_bp ?? v.diastolic ?? '—'}` : '', v.spo2 ?? v.spo2_pct ? `SpO2 ${v.spo2 ?? v.spo2_pct}%` : ''].filter(Boolean).join('　'));
   const draw = () => {
-    const list = siteRecords().filter((r) => (f.type === 'all' || r.type === f.type) && (f.rid === 'all' || r.resident_id === f.rid) && inDays(r.recorded_at, f.days) &&
-      (!f.q || [r.source_text, r.ai_summary, r.confirmed_text, ...Object.values(r.items || {}), r.staff_id, JSON.stringify(r.answers || [])].some(v => v?.includes?.(f.q))));
-    mount(body,
-      h('div.toolbar', {},
-        h('select', { 'aria-label': '種類', onchange: (e) => { f.type = e.target.value; draw(); } }, [['all', 'すべての記録'], ['handover', '申し送り'], ['health', '健康チェック']].map(([v, l]) => h('option', { value: v, selected: f.type === v }, l))),
-        h('select', { 'aria-label': '利用者', onchange: (e) => { f.rid = e.target.value; draw(); } }, h('option', { value: 'all' }, 'すべての利用者'), app.residentsHere().map((r) => h('option', { value: r.resident_id, selected: f.rid === r.resident_id }, r.display_name))),
-        h('select', { 'aria-label': '期間', onchange: (e) => { f.days = +e.target.value; draw(); } }, [[7, '直近7日'], [30, '直近30日'], [3650, '全期間']].map(([v, l]) => h('option', { value: v, selected: f.days === v }, l))),
-        h('label.search', {}, icon('search', 18), h('input', { type: 'search', placeholder: '原文・要約・職員IDを検索', value: f.q, onchange: (e) => { f.q = e.target.value; draw(); } })),
-        h('span.muted', {}, `${list.length}件`)),
+    if (f.type === 'vital') return drawVitals();
+    const list = siteRecords().filter((r) => (f.type === 'all' || r.type === f.type || (f.type === 'fix' && needsFix(r))) && (f.sid === 'all' || by(r, f.sid)) && (f.rid === 'all' || r.resident_id === f.rid) && inDays(r.recorded_at, f.days) &&
+      (!f.q || [seesRaw(r) ? r.source_text : '', r.ai_summary, r.confirmed_text, ...Object.values(r.items || {}), r.staff_id, JSON.stringify(r.answers || [])].some(v => v?.includes?.(f.q))));
+    mount(body, tools(list.length),
       h('div.table-wrap.card', {}, h('table.records', {},
         h('thead', {}, h('tr', {}, ['日時', '種類', '利用者', '内容', '記録・受取'].map((t) => h('th', { scope: 'col' }, t)))),
         h('tbody', {}, list.slice(0, 200).map((r) => {
-          const res = app.resident(r.resident_id);
           return h('tr', { tabindex: 0, onclick: () => detail(r), onkeydown: (e) => e.key === 'Enter' && detail(r) },
             h('td', {}, fmt.dt(r.recorded_at)),
             h('td', {}, h('span.pill', { class: r.type === 'health' ? 'blue' : '' }, r.type === 'handover' ? (r.visit ? '訪問・通所' : '申し送り') : '健康チェック')),
-            h('td', {}, res?.display_name || r.resident_id),
+            h('td', { onclick: (e) => e.target.closest('a') && e.stopPropagation() }, residentLink(r.resident_id)),
             h('td.clip', {}, r.type === 'handover' ? (r.confirmed_text || r.ai_summary || '').replace(/\n/g, '　') : (r.answers || []).map((a) => `${a.id}:${a.answer}`).join('　')),
-            h('td', {}, r.type === 'handover' ? `${app.staffName(r.staff_id)}／受取${(r.playbacks || []).length}` : r.review ? '確認済み' : h('span.pill.warn', {}, '未確認')));
+            h('td', { onclick: (e) => e.target.closest('a') && e.stopPropagation() }, needsFix(r) ? h('span.pill.warn', {}, '確定待ち') : null, r.type === 'handover' ? h('span', {}, staffLink(r.staff_id), `／受取${(r.playbacks || []).length}`) : r.review ? '確認済み' : h('span.pill.warn', {}, '未確認')));
         })))));
+  };
+  const tools = (n) => h('div.toolbar', {},
+    h('select', { 'aria-label': '種類', onchange: (e) => { f.type = e.target.value; draw(); } }, [['all', '申し送りと健康チェック'], ['handover', '申し送り'], ['health', '健康チェック'], ['vital', 'バイタル（参考値）'], ...(f.type === 'fix' || waitingFix().length ? [['fix', '確定待ちの申し送り']] : [])].map(([v, l]) => h('option', { value: v, selected: f.type === v }, l))),
+    h('select', { 'aria-label': '利用者', onchange: (e) => { f.rid = e.target.value; draw(); } }, h('option', { value: 'all' }, 'すべての利用者'), app.residentsHere().map((r) => h('option', { value: r.resident_id, selected: f.rid === r.resident_id }, r.display_name))),
+    f.type === 'vital' ? null : h('select', { 'aria-label': '職員', onchange: (e) => { f.sid = e.target.value; draw(); } }, h('option', { value: 'all' }, 'すべての職員'), app.data.staff.filter((s) => s.site_id === app.session.site_id).map((s) => h('option', { value: s.staff_id, selected: f.sid === s.staff_id }, s.display_name))),
+    h('select', { 'aria-label': '期間', onchange: (e) => { f.days = +e.target.value; draw(); } }, [[7, '直近7日'], [30, '直近30日'], [3650, '全期間']].map(([v, l]) => h('option', { value: v, selected: f.days === v }, l))),
+    f.type === 'vital' ? null : h('label.search', {}, icon('search', 18), h('input', { type: 'search', placeholder: '原文・要約・職員IDを検索', value: f.q, onchange: (e) => { f.q = e.target.value; draw(); } })),
+    h('span.muted', {}, `${n}件`));
+  const drawVitals = () => {
+    const list = app.data.vitals.filter((v) => inSite(v) && (!isPilot || !isExample(v)) && (f.rid === 'all' || v.resident_id === f.rid) && inDays(v.measured_at, f.days));
+    mount(body, tools(list.length), h('div.table-wrap.card', {}, list.length ? h('table.records.static', {}, h('thead', {}, h('tr', {}, ['測定日時', '利用者', '測定した値（参考値）', '測り方'].map((t) => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, list.slice(0, 200).map((v) => h('tr', {}, h('td', {}, fmt.dt(v.measured_at)), h('td', {}, residentLink(v.resident_id)), h('td', {}, vitalText(v)), h('td', {}, isExample(v) ? 'デモの値' : v.engine === 'life-scan-ez' ? 'Life Scan' : v.demo ? 'デモ' : v.engine === 'local-pos' ? '端末のカメラ' : '外部の機器'))))) : h('p.muted', {}, '期間内の測定はありません。')),
+      h('p.muted', {}, '診断には使わない参考値です。お名前を押すと、推移のグラフを見られます。'));
   };
   const detail = (r) => {
     const res = app.resident(r.resident_id);
     modal(`${res?.display_name || ''}｜${r.type === 'handover' ? '申し送り' : '健康チェック'}（${fmt.dt(r.recorded_at)}）`,
       r.type === 'handover'
-        ? h('div', {}, h('div.compare', {}, h('div', {}, h('h4', {}, '原文（音声認識）'), h('p', {}, r.source_text || '—')), h('div', {}, h('h4', {}, 'AI要約（確定版）'), h('p', { style: { whiteSpace: 'pre-line' } }, r.confirmed_text || r.ai_summary || '—'))), itemsGrid(r.items, r.flags),
-          h('p.muted', {}, `記録：${app.staffName(r.staff_id)}　入力 ${r.input_seconds || '—'}秒　AI：${r.engine || '—'}`),
+        ? h('div', {}, h('div.compare', {}, h('div', {}, h('h4', {}, '原文（音声認識）'), h('p', {}, rawText(r))), h('div', {}, h('h4', {}, 'AI要約（確定版）'), h('p', { style: { whiteSpace: 'pre-line' } }, r.confirmed_text || r.ai_summary || '—'))), itemsGrid(r.items, r.flags), fixBox(r, () => { document.querySelectorAll('.modal-wrap').forEach((x) => x.remove()); if (body.isConnected) draw(); }),
+          h('p', {}, '利用者：', residentLink(r.resident_id), '　記録した職員：', staffLink(r.staff_id)),
+          h('p.muted', {}, `入力 ${r.input_seconds || '—'}秒　AI：${r.engine || '—'}`),
           h('p.muted', {}, `受取・再生：${(r.playbacks || []).map((p) => `${app.staffName(p.staff_id)}（${fmt.dt(p.played_at)}）`).join('、') || '記録なし（未取込の可能性も含む）'}`))
         : h('div', {}, h('table.mini', {}, h('tbody', {}, (r.answers || []).map((a) => h('tr', { class: a.follow ? 'warn' : '' }, h('th', {}, a.id), h('td', {}, h('div', {}, a.answer), h('small', {}, a.summary), a.audio_id ? h('button.btn.ghost.small', { type: 'button', onclick: () => playAudio(a.audio_id).catch((e) => toast(e.message, 'error')) }, icon('play', 16), '録音を聞く') : null))))), r.health_result ? h('p', {}, r.health_result) : null),
-      [{ label: '読み上げる', value: 'read', kind: 'ghost' }, { label: '閉じる', value: null, kind: 'primary' }]).then((v) => v === 'read' && speak(r.type === 'handover' ? `${res.display_name}さん。${r.confirmed_text || r.ai_summary}` : (r.answers || []).map((a) => a.answer).join('。')));
+      [...(app.can('play') ? [{ label: '読み上げる', value: 'read', kind: 'ghost' }] : []), { label: '閉じる', value: null, kind: 'primary' }]).then((v) => v === 'read' && speak(r.type === 'handover' ? `${res.display_name}さん。${r.confirmed_text || r.ai_summary}` : (r.answers || []).map((a) => a.answer).join('。')));
   };
   draw();
 }

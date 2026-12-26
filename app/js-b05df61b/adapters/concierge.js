@@ -17,7 +17,7 @@ function loadCues() {
   if (!loading) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 4500);
-    loading = fetch('assets/voice/cues-4c30c8d2.json', { signal: ctrl.signal })
+    loading = fetch('assets/voice/cues-b05df61b.json', { signal: ctrl.signal })
       .then(r => {
         if (!r.ok) throw new Error('案内を取得できません');
         return r.json();

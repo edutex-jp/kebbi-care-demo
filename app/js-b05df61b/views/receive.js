@@ -10,6 +10,7 @@ import { playAudio, stopAudio } from '../adapters/recorder.js';
 import { serviceLabel, taskLabels } from '../core/visit.js';
 import { jstStamp } from '../core/csv.js';
 import { tourDone } from '../ui/tour.js';
+import { fixBox, rawText, seesRaw } from './people.js';
 
 const speechFor = (r) => {
   const res = app.resident(r.resident_id);
@@ -77,8 +78,8 @@ export function receiveView(main, justMarked = [], quiet = false) {
       h('div', {},
         h('h1', {}, '申し送りを受け取る'),
         h('p', {}, '利用者を選んで内容を確かめ、「受け取りました」を押します。押し間違えたら取り消せます。'),
-        unread.length ? h('button.btn.primary', { onclick: (e) => playAll(e.currentTarget) }, icon('speaker', 18), `直近${period}の未受取をまとめて聞く`) : h('p.ok-note', {}, icon('check', 16), `直近${period}の未受取はありません${olderUnread.length ? `（${period}より前の未受取 ${olderUnread.length}件は範囲を広げると表示されます）` : ''}`),
-        unread.length ? h('p.muted.small-note', {}, 'まとめて聞くと、最後まで聞いた分が受け取り済みになります。') : null,
+        unread.length && !app.can('play') ? h('p.muted', {}, `直近${period}の未受取が${unread.length}件あります。お名前を押して確かめてください。`) : unread.length ? h('button.btn.primary', { onclick: (e) => playAll(e.currentTarget) }, icon('speaker', 18), `直近${period}の未受取をまとめて聞く`) : h('p.ok-note', {}, icon('check', 16), `直近${period}の未受取はありません${olderUnread.length ? `（${period}より前の未受取 ${olderUnread.length}件は範囲を広げると表示されます）` : ''}`),
+        unread.length && app.can('play') ? h('p.muted.small-note', {}, 'まとめて聞くと、最後まで聞いた分が受け取り済みになります。') : null,
         h('div.toolbar.receive-tools', {}, h('label', {}, '未受取の範囲 ', h('select', { onchange: (e) => { app.receiveHours = Number(e.target.value); generation++; playingAll = false; stopSpeaking(); receiveView(main, [], true); } }, [[36, '直近36時間'], [96, 'お休み明け（4日）'], [240, '長いお休み明け（10日）']].map(([v, l]) => h('option', { value: v, selected: v === range }, l)))),
           h('a.btn.ghost.small', { href: '#/board' }, icon('print', 16), '一覧表・印刷')))),
     justMarked.length ? h('section.card.undo-bar', { role: 'status' },
@@ -154,9 +155,10 @@ export async function receiveDetailView(main, rid, opts = {}) {
       (r.playbacks || []).length ? h('span.pill.ok', {}, `受取 ${r.playbacks.length}人`) : h('span.pill.warn', {}, '受取の記録なし')),
     r.visit ? h('p.visit-line', {}, icon('home', 16), `${serviceLabel(r.visit.service)}　${jstStamp(r.visit.start_at).slice(5, 16).replace('-', '/')}〜${jstStamp(r.visit.end_at).slice(11, 16)}（${r.visit.minutes}分）　${taskLabels(r.visit.service, r.visit.tasks).join('・')}`) : null,
     itemsGrid(r.items, r.flags, { record: r, onStar: async (cat, on) => { try { await toggleStar(r, cat, on); if (!main.isConnected) return; toast(on ? '重要の印を付けました' : '重要の印を外しました'); receiveDetailView(main, rid, { quiet: true, limit, important: onlyImportant }); } catch { toast('印を保存できませんでした。', 'error'); } } }),
-    h('details.src', {}, h('summary', {}, '原文を見る'), h('p', {}, r.source_text || '—'), r.confirmed_text && r.confirmed_text !== r.ai_summary ? h('p.muted', {}, '※職員が確認時に修正しています') : null),
-    r.audio_id ? voicePlayer(r) : null,
-    h('div.row-actions', {}, h('button.btn.ghost', { onclick: async () => { stopGuide(); stopAudio(); if (await speak(speechFor(r))) heard.set(r.id, 'app'); else toast('読み上げできませんでした。音量と、端末の読み上げ設定を確認してください。', 'error'); } }, icon('speaker', 18), '要点を読み上げる')),
+    h('details.src', {}, h('summary', {}, '原文を見る'), h('p', {}, rawText(r)), r.confirmed_text && r.confirmed_text !== r.ai_summary ? h('p.muted', {}, '※職員が確認時に修正しています') : null),
+    r.audio_id && seesRaw(r) ? voicePlayer(r) : null,
+    fixBox(r, () => { if (main.isConnected) receiveDetailView(main, rid, { quiet: true, limit, important: onlyImportant }); }),
+    !app.can('play') ? null : h('div.row-actions', {}, h('button.btn.ghost', { onclick: async () => { stopGuide(); stopAudio(); if (await speak(speechFor(r))) heard.set(r.id, 'app'); else toast('読み上げできませんでした。音量と、端末の読み上げ設定を確認してください。', 'error'); } }, icon('speaker', 18), '要点を読み上げる')),
     receipt(r, first));
 
   // 職員が録音した声そのものを聞く（申し送りの「聞く」体験）。聞き終えても受け取りは自動にしない。

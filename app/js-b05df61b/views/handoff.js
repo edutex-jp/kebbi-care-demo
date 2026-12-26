@@ -351,6 +351,7 @@ export function handoffView(main) {
         h('div.row-actions', {},
           h('button.btn.ghost', { onclick: () => { st.phase = 'ready'; st.results = []; st.unassigned = []; drawRecord(); } }, icon('mic', 18), isPilot ? '続きを話す' : '話し直す・続きを話す'),
           h('button.btn.primary', { onclick: saveAll, disabled: !done }, icon('check', 18), isPilot ? (done ? `${done}人分を保存する` : '確定すると保存できます') : `確定した${done}件を保存`))),
+      app.can('fix') ? null : h('p.m-fix', {}, h('span.pill.warn', {}, '確定待ちになります'), 'いまの役割では、保存した内容は「確定待ち」になります。確定担当の職員が確かめます。'),
       aiNote(),
       st.unassigned.length ? unassignedCard() : null,
       st.results.map((r, idx) => residentCard(r, idx)),

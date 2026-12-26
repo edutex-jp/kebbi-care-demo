@@ -54,7 +54,7 @@ export async function rosterView(body) {
     mount(body,
       h('div.card', {},
         h('div.card-head', {}, h('h2', {}, '名簿・顔写真'), h('div.row-actions', {}, h('button.btn.ghost.small', { type: 'button', onclick: () => load(true) }, icon('sync', 18), 'ドライブから読み直す'), h('button.btn.primary.small', { type: 'button', onclick: () => edit(null) }, icon('users', 18), tab === 'staff' ? '職員を足す' : '利用者を足す'))),
-        h('p', {}, features.drive === 'google' ? 'ここで足した方は、Googleドライブの名簿にも入ります。ドライブの名簿を直した時は「読み直す」を押してください。' : '練習用の名簿です。ご自身のお顔を撮って登録すると、次のログインで「お顔で入る」を試せます。'),
+        h('p', {}, features.drive === 'google' ? 'ここで足した方は、Googleドライブの名簿にも入ります。ドライブの名簿を直した時は「読み直す」を押してください。シートをまるごと入れる時は「マスター情報」を使います。' : '練習用の名簿です。ご自身のお顔を撮って登録すると、次のログインで「お顔で入る」を試せます。'),
         progress,
         warnings.length ? h('details.k-warns', {}, h('summary', {}, icon('info', 18), `名簿に、確かめてほしい所が${warnings.length}つあります`), h('ul', {}, warnings.map((w) => h('li', {}, w)))) : null,
         h('div.k-kinds', { role: 'group', 'aria-label': '表示する名簿' }, [['staff', '職員'], ['resident', '利用者']].map(([k, l]) => h('button', { type: 'button', class: k === tab ? 'on' : '', 'aria-pressed': String(k === tab), onclick: () => { tab = k; draw(); } }, `${l}（${count(k)}人）`))),
@@ -69,7 +69,7 @@ export async function rosterView(body) {
 
   async function edit(p) {
     const kind = p?.kind || tab, staff = kind === 'staff';
-    const f = { id: h('input', { type: 'text', value: p?.id || '', disabled: !!p, maxlength: 5, placeholder: staff ? 'S0012' : 'U012', autocapitalize: 'characters' }), name: h('input', { type: 'text', value: p?.name || '', maxlength: 40, placeholder: '山田 花子' }), extra: h('input', { type: 'text', value: (staff ? p?.role : p?.reading) || '', maxlength: 40, placeholder: staff ? '介護' : 'やまだ' }) };
+    const f = { id: h('input', { type: 'text', value: p?.id || '', disabled: !!p, maxlength: 5, placeholder: staff ? 'S0012' : 'U012', autocapitalize: 'characters' }), name: h('input', { type: 'text', value: p?.name || '', maxlength: 40, placeholder: '山田 花子' }), extra: h('input', { type: 'text', value: (staff ? p?.job : p?.reading) || '', maxlength: 40, placeholder: staff ? '介護' : 'やまだ' }) };
     const err = errorLine();
     const form = h('div', {}, h('label.field', {}, h('span', {}, staff ? '職員番号（英字1つ＋数字4桁）' : '利用者番号（英字1つ＋数字3桁）'), f.id), h('label.field', {}, h('span', {}, 'お名前（姓と名の間を空ける）'), f.name), h('label.field', {}, h('span', {}, staff ? '職種' : 'Kebbiが呼ぶ名前（ひらがな）'), f.extra), err);
     const ok = await modal(p ? `${p.name}さんを直す` : staff ? '職員を足す' : '利用者を足す', form, [{ label: 'やめる', value: false, kind: 'ghost' }, { label: '名簿に保存する', value: true, kind: 'primary' }]);
