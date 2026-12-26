@@ -1,6 +1,8 @@
 // 擬似ドライブ：Googleドライブにつなぐ前に、同じ操作を試すための保存先。
 // 本物（server/google-repo.mjs）と同じ関数を持つので、つなぎ替えてもアプリは変わらない。
-import { sha256Hex, toBytes } from './crypto.js';
+import { sha256Hex, toBytes, randomId } from './crypto.js';
+import { readRoster, sheetKey, forTry } from '../core/roster-sheet.js';
+import { readXlsx } from '../core/xlsx-read.js';
 
 /** kv は { get, set, del, keys } を持つ保存先（ブラウザでは IndexedDB、試験ではメモリ）。 */
 export function memoryKv(init = {}) {
@@ -35,6 +37,10 @@ export function createLocalRepo(kv, { seed, now = Date.now } = {}) {
   let queue = Promise.resolve();
   const once = (job) => (queue = queue.then(job, job));
   const masters = async () => (await kv.get('masters')) || { sites: [], residents: [], staff: [], warnings: [] };
+  // 名簿の表：はじめから入っている練習用と、この端末で入れたExcel（端末の外へは出さない）
+  const FIRST = 'practice';
+  const bookOf = async (id) => { const b = await kv.get(`book:${id}`); if (!b) throw Object.assign(new Error('この表が見つかりません。'), { status: 404, code: 'book' }); return b; };
+  const keepFirst = async () => { if (!(await kv.get(`book:${FIRST}`))) await kv.set(`book:${FIRST}`, { id: FIRST, name: '練習用の名簿', modified: new Date(now()).toISOString(), masters: await masters() }); };
   return {
     kind: 'mock',
     async setup() {
@@ -47,6 +53,29 @@ export function createLocalRepo(kv, { seed, now = Date.now } = {}) {
     },
     async status() { const m = await masters(); return { ok: true, kind: 'mock', name: '練習用のドライブ（この端末の中）', sites: m.sites.length, residents: m.residents.length, staff: m.staff.length, warnings: m.warnings || [], links: [] }; },
     masters,
+    async books() {
+      const cur = (await kv.get('book')) || FIRST;
+      const ids = [...new Set([FIRST, ...(await kv.keys('book:')).map((k) => k.slice(5))])];
+      return Promise.all(ids.map(async (id) => { const b = await kv.get(`book:${id}`); return { id, name: b?.name || '練習用の名簿', modified: b?.modified || new Date(now()).toISOString(), url: '', excel: false, current: id === cur }; }));
+    },
+    async addBook(name, bytes) {
+      const sheets = {};
+      for (const [title, rows] of Object.entries(await readXlsx(toBytes(bytes)))) { const k = sheetKey(title); if (k && !sheets[k]) sheets[k] = rows; }
+      const id = randomId('B').replace(/[^\w-]/g, '');
+      await kv.set(`book:${id}`, { id, name: name.replace(/\.xlsx$/i, ''), modified: new Date(now()).toISOString(), sheets });
+      return { id, name };
+    },
+    async readBook(id) { if (id === FIRST) await keepFirst(); const b = await bookOf(id); return { id, name: b.name, masters: b.sheets ? readRoster(b.sheets, now()) : b.masters }; },
+    async useBook(id) {
+      return once(async () => {
+        await keepFirst();
+        const b = await bookOf(id);
+        // 練習用の名簿に戻す時は、はじめの拠点のまま。入れたExcelは「確認用」の拠点にする
+        await kv.set('masters', { ...(b.sheets ? forTry(readRoster(b.sheets, now())) : b.masters), book: { name: b.name, use: b.sheets ? 'try' : 'practice' } });
+        await kv.set('book', id);
+        return { id, name: b.name };
+      });
+    },
     async upsertPerson(kind, person, siteName = '') {
       return once(async () => {
         const m = await masters();

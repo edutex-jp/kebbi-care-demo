@@ -5,7 +5,7 @@
 import { signToken, readToken, seal, unseal, sha256Hex, randomDigits, randomId, sameSecret, toText } from './crypto.js';
 import { generate, validateHandoff, httpTransport, problem, SAKURA_BASE, SAKURA_MODEL, PROMPT_VERSION } from './llm.js';
 import { mockTransport, MOCK_MODEL } from './mock-medllm.js';
-import { pinOf, hueOf, PERMS } from '../core/roster-sheet.js';
+import { pinOf, hueOf, PERMS, tryId } from '../core/roster-sheet.js';
 import { findFace, validDescriptor } from '../core/face-match.js';
 import { findLeaks } from '../core/privacy.js';
 import { validAnswers, reviewHealthDraft } from '../core/health-draft.js';
@@ -197,8 +197,8 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
   const llmSetting = async () => ({ mode: 'mock', faults: false, confirm: true, ...(await cached('cfg:llm', 20, () => state.get('cfg:llm')) || {}) });
   const sttSetting = async () => ({ on: false, ...(await cached('cfg:stt', 20, () => state.get('cfg:stt')) || {}) });
   async function features() {
-    const [llm, stt, sec] = await Promise.all([llmSetting(), sttSetting(), secrets()]);
-    return { trial: opt.trial, drive: repo.kind, llm: { mode: llm.mode, confirm: llm.mode === 'real' && llm.confirm !== false, faults: llm.mode === 'mock' && !!llm.faults, model: llm.mode === 'real' ? opt.llmModel : llm.mode === 'mock' ? MOCK_MODEL : '' }, stt: stt.on && sec.llmKey ? 'gateway' : opt.allowBrowserStt ? 'browser' : 'manual', version: API_VERSION, prompt: PROMPT_VERSION };
+    const [llm, stt, sec, m] = await Promise.all([llmSetting(), sttSetting(), secrets(), masters()]);
+    return { trial: opt.trial, trying: !!m.trying, drive: repo.kind, llm: { mode: llm.mode, confirm: llm.mode === 'real' && llm.confirm !== false, faults: llm.mode === 'mock' && !!llm.faults, model: llm.mode === 'real' ? opt.llmModel : llm.mode === 'mock' ? MOCK_MODEL : '' }, stt: stt.on && sec.llmKey ? 'gateway' : opt.allowBrowserStt ? 'browser' : 'manual', version: API_VERSION, prompt: PROMPT_VERSION };
   }
   async function bootstrap(req) {
     const s = await session(req);
@@ -389,10 +389,10 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
       const id = kind === 'staff' ? p.staff_id : p.resident_id;
       const photo = photos.find((x) => x.kind === kind && x.id === id);
       const t = templates[`${kind}:${id}`];
-      const blocked = kind === 'resident' && opt.residentFaceNeedsConsent && p.consent === false;
-      return { kind, id, name: p.display_name, reading: p.speech_name || '', role: p.role || '', job: p.job || p.role || '', pin: p.own_pin ? '個別' : pinOf(id), active: p.active, photo: photo ? { file_id: photo.file_id, version: photo.version } : null, face: blocked ? 'consent' : !photo ? 'none' : t?.version === photo.version ? 'ready' : t?.failed === photo.version ? 'failed' : 'waiting' };
+      const blocked = kind === 'resident' && opt.residentFaceNeedsConsent && p.consent === false, held = kind === 'resident' && m.trying;
+      return { kind, id, name: p.display_name, reading: p.speech_name || '', role: p.role || '', job: p.job || p.role || '', duty: p.duty || '', pin: p.own_pin ? '個別' : pinOf(id), active: p.active, photo: photo ? { file_id: photo.file_id, version: photo.version } : null, face: held ? 'trying' : blocked ? 'consent' : !photo ? 'none' : t?.version === photo.version ? 'ready' : t?.failed === photo.version ? 'failed' : 'waiting' };
     };
-    return ok({ people: [...m.staff.filter((x) => x.site_id === s.s || x.all_sites).map((x) => row('staff', x)), ...m.residents.filter((x) => x.site_id === s.s).map((x) => row('resident', x))], warnings: m.warnings || [] });
+    return ok({ people: [...m.staff.filter((x) => x.site_id === s.s || x.all_sites).map((x) => row('staff', x)), ...m.residents.filter((x) => x.site_id === s.s).map((x) => row('resident', x))], roles: (m.roles || []).map((x) => x.name), warnings: m.warnings || [] });
   }
   async function savePerson(req) {
     const s = await session(req, { admin: true });
@@ -406,7 +406,10 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     if (exists && exists.site_id !== s.s) throw fail(409, 'duplicate', 'この番号は、ほかの拠点で使われています。');
     if (exists && !b.update) throw fail(409, 'duplicate', 'この番号は、すでに登録されています。');
     const reading = String(b.reading || '').trim().slice(0, 40), role = String(b.role || '').trim().slice(0, 40);
-    await repo.upsertPerson(kind, { [kind === 'staff' ? 'staff_id' : 'resident_id']: id, site_id: s.s, display_name: name, ...(kind === 'staff' ? { role: role || exists?.job || exists?.role || '介護' } : { speech_name: reading }) }, (await siteOf(s.s)).name);
+    // 権限の表がある名簿では、役割がないと内容を確定できない。表にある名前だけを受け付ける
+    const duty = String(b.duty || '').trim();
+    if (duty && !(m.roles || []).some((x) => x.name === duty)) throw fail(400, 'duty', '役割は、権限の表にあるものから選んでください。');
+    await repo.upsertPerson(kind, { [kind === 'staff' ? 'staff_id' : 'resident_id']: id, site_id: s.s, display_name: name, ...(kind === 'staff' ? { role: role || exists?.job || exists?.role || '介護', ...(duty ? { duty, perm: m.roles.find((x) => x.name === duty).perm } : {}) } : { speech_name: reading }) }, (await siteOf(s.s)).name);
     forget('masters');
     await audit(s.s, s.u, s.dev.id, exists ? 'person_update' : 'person_add', { kind, person: id });
     return ok({ id });
@@ -449,16 +452,19 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
   async function bookUse(req) {
     const s = await session(req, { admin: true }); needBooks();
     const q = body(req);
-    if (q.agreed !== true) throw fail(400, 'agree', '契約と同意を確かめてから切り替えてください。');
+    const use = q.use === 'real' ? 'real' : 'try';
+    if (q.agreed !== true) throw fail(400, 'agree', use === 'real' ? '契約と同意を確かめてから切り替えてください。' : '2つの約束を確かめてから切り替えてください。');
+    if (use === 'real' && opt.trial) throw fail(409, 'trial', '練習用の画面では、実証を始められません。');
     const b = await checkBook(q.id);
     const site = b.sites.find((x) => x.id === q.site);
     if (!site || !site.staff) throw fail(409, 'book', 'この端末で使う拠点（職員がいる拠点）を選んでください。');
-    await audit(s.s, s.u, s.dev.id, 'book_use', { from: s.s, to: site.id });
-    await repo.useBook(b.id);
+    await audit(s.s, s.u, s.dev.id, 'book_use', { from: s.s, to: site.id, use });
+    await repo.useBook(b.id, use);
     forget('masters', 'photos', 'templates');
-    await state.set('cfg:book', { at: new Date(now()).toISOString(), by: s.u, name: b.name });
-    await state.set(`dev:${s.dev.id}`, { site: site.id, label: s.dev.label, by: s.u, at: new Date(now()).toISOString() });
-    return ok({ device_token: await signToken(await key(), { t: 'dev', d: s.dev.id, s: site.id, exp: now() + 180 * DAY * 1000 }), site: { id: site.id, name: site.name } });
+    const to = (await siteOf(tryId(site.id)))?.site_id || site.id;
+    await state.set('cfg:book', { at: new Date(now()).toISOString(), by: s.u, name: b.name, use });
+    await state.set(`dev:${s.dev.id}`, { site: to, label: s.dev.label, by: s.u, at: new Date(now()).toISOString() });
+    return ok({ device_token: await signToken(await key(), { t: 'dev', d: s.dev.id, s: to, exp: now() + 180 * DAY * 1000 }), site: { id: to, name: (await siteOf(to))?.name || site.name }, use });
   }
   const photoTarget = async (req, s) => {
     const kind = kindOf(req.query.kind), id = String(req.query.id || '');
@@ -469,6 +475,7 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
   async function photoSave(req) {
     const s = await session(req, { admin: true });
     const { kind, id } = await photoTarget(req, s);
+    if (kind === 'resident' && (await masters()).trying) throw fail(409, 'trying', '使用感の確認中は、利用者のお顔を登録できません。実証を始めてから撮ってください。');
     const b = req.body || new Uint8Array();
     if (b.length < 2000 || b.length > 3 * 1024 * 1024 || b[0] !== 255 || b[1] !== 216) throw fail(400, 'photo', '写真の形式か大きさを確認してください（JPEG・3MBまで）。');
     const row = await repo.savePhoto(kind, id, b);

@@ -54,7 +54,7 @@ export async function registerView(main, given = '') {
     kebbiSays('はじめに、この端末を登録します。1回だけで終わります。').el,
     IOS && !isStandalone() && !cfg.trial ? h('div.k-note', {}, icon('info', 22), h('div', {}, h('b', {}, '先に、ホーム画面に追加してください'), h('p', {}, 'iPhone・iPadでは、Safariとホーム画面のアプリの登録が別になります。追加したアイコンから開いて登録してください。'), h('a.btn.small', { href: '#/install' }, '追加のしかたを見る'))) : null,
     h('form.k-register', { onsubmit: submit }, h('label.field', {}, h('span', {}, '登録番号（管理者から受け取った8桁）'), code), h('label.field', {}, h('span', {}, '端末の呼び名（あとで見分けるため）'), label), pick, err, go, cfg.trial ? null : first),
-    h('footer.k-login-foot', {}, cfg.trial ? h('p.k-trial', {}, icon('info', 18), h('span', {}, h('b', {}, '練習用です。'), '番号はあらかじめ入っています。そのまま登録してください。')) : h('p.k-foot', {}, '登録していない端末からは、職員番号を知っていても入れません。端末をなくした時は、管理者がすぐに止められます。'), h('a.link', { href: '#/mode' }, '使い方の選択に戻る'))));
+    h('footer.k-login-foot', {}, cfg.trial ? h('p.k-trial', {}, icon('info', 18), h('span', {}, h('b', {}, '練習用です。'), '番号はあらかじめ入っています。そのまま登録してください。記録はこの端末の中だけに残ります。')) : h('p.k-foot', {}, '登録していない端末からは、職員番号を知っていても入れません。端末をなくした時は、管理者がすぐに止められます。'), cfg.drive ? h('a.link', { href: `${cfg.drive}?mode=pilot` }, 'Googleドライブとつながる実証モードへ') : null, h('a.link', { href: '#/mode' }, '使い方の選択に戻る'))));
   guide('device_register');
   return () => stop();
 }

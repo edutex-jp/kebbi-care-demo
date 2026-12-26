@@ -65,6 +65,8 @@ export function adminGate(body, title = '管理の画面') {
   } }, h('h2', {}, title), h('p', {}, '名簿・顔写真・つなぎ先を変えられる画面です。施設の管理者が、管理コードを入れて開きます。30分たつと自動で閉じます。'),
   features.trial ? h('p.demo-note', {}, icon('info', 16), h('span', {}, '練習用の管理コードは ', h('b', {}, TRIAL_ADMIN), ' です。')) : null, input, err, button));
 }
+/** 使用感の確認中だけ出す帯。実際の方のことを入れないよう、記録を入れる画面の近くに置く。 */
+export const tryingNote = () => (features.trying ? h('p.k-trying', { role: 'note' }, icon('info', 20), h('span', {}, h('b', {}, '使用感の確認中です。'), '実際の方の体調や出来事は入れず、作り話で試してください。')) : null);
 export const hello = () => { const n = new Date().getHours(); return n < 4 ? 'おつかれさまです' : n < 11 ? 'おはようございます' : n < 17 ? 'こんにちは' : 'おつかれさまです'; };
 export const familyName = (p) => String(p?.display_name || p?.name || '').split(/\s+/)[0];
 

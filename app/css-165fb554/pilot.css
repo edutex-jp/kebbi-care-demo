@@ -215,3 +215,21 @@
 .k-warm .hero-stat.imp { color: #8F2A12; }
 .k-warm .review-foot { display: none; }
 @media (max-width: 640px) { .k-warm .top-btn.k-sync { min-width: 54px; } }
+
+/* ---------- 使用感の確認中・名簿の使い方の選択 */
+.k-trying { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 14px; padding: 12px 16px; border-radius: 16px; background: var(--navy, #22344A); color: #fff; font-size: .95rem; }
+.k-trying svg { flex: none; margin-top: .2em; color: var(--apricot-k, #FFD39B); }
+.m-use { border: 0; margin: 18px 0 8px; padding: 0; display: grid; gap: 10px; }
+.m-use legend { font-weight: 700; padding: 0; margin-bottom: 8px; }
+.m-use label { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border: 2px solid var(--line); border-radius: 16px; cursor: pointer; }
+.m-use label:has(input:checked) { border-color: var(--green-800); background: var(--green-50); }
+.m-use input { width: 22px; height: 22px; margin: 2px 0 0; flex: none; accent-color: var(--green-800); }
+.m-use small { display: block; color: var(--ink-3); margin-top: 2px; }
+.k-login-foot .link { margin-top: 10px; }
+/* 切れ目のない長い文でも、画面の右にはみ出さない */
+.k-home { grid-template-columns: minmax(0, 1fr); }
+.k-says { grid-template-columns: 108px minmax(0, 1fr); }
+.k-says.small { grid-template-columns: 72px minmax(0, 1fr); }
+.k-bubble { min-width: 0; }
+.k-bubble p { overflow-wrap: anywhere; }
+@media (max-width: 420px) { .k-says { grid-template-columns: 84px minmax(0, 1fr); } }

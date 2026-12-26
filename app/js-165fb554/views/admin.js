@@ -5,6 +5,7 @@ import { masterView } from '../pilot/views/master.js';
 import { staffTab, fixBox, needsFix, waitingFix, rawText, seesRaw, residentLink, staffLink } from './people.js';
 import { connectView } from '../pilot/views/connect.js';
 import { adminGate } from '../pilot/ui.js';
+import { features } from '../pilot/features.js';
 import { h, mount, icon, toast, fmt, download, modal } from '../ui/dom.js';
 import { ILLUST } from '../ui/illust.js';
 import { app, setSession, lockedView } from '../app.js';
@@ -45,7 +46,7 @@ export function adminView(main, tab = 'dashboard') {
   const body = h('div.admin-body');
   mount(main,
     h('section.admin-head', {},
-      h('div', {}, h('h1', {}, '管理DB'), h('p', {}, `${app.site()?.name || ''}｜${isPilot ? 'ドライブと同期している記録' : '端末内の Care Memory（利用者IDで統合）'}`)),
+      h('div', {}, h('h1', {}, '管理DB'), h('p', {}, `${app.site()?.name || ''}｜${isPilot ? (features.trial ? 'この端末の中だけの記録（練習）' : 'ドライブと同期している記録') : '端末内の Care Memory（利用者IDで統合）'}`)),
       h('nav.admin-tabs', { 'aria-label': '管理DBのメニュー' }, TABS.filter(([k]) => !NEEDS[k] || app.has(NEEDS[k])).map(([k, ic, label]) => h('a', { href: `#/admin/${k}`, class: k === (tab === 'fix' ? 'records' : tab) ? 'active' : '', 'aria-current': k === tab ? 'page' : null }, icon(ic, 18), label)))),
     body);
   if (tab === 'dashboard') guide('admin_intro');

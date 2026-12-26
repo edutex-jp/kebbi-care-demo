@@ -2,7 +2,7 @@
 import { h, mount, icon, fmt } from '../../ui/dom.js';
 import { app } from '../../app.js';
 import { threeCounts, followList, face } from '../../views/shared.js';
-import { kebbiSays, hello, familyName } from '../ui.js';
+import { kebbiSays, hello, familyName, tryingNote } from '../ui.js';
 import { guide } from '../../adapters/concierge.js';
 import { features } from '../features.js';
 import { aiName } from '../ai.js';
@@ -23,6 +23,7 @@ export function pilotHomeView(main) {
   const small = (href, ic, title) => h('a.k-small', { href }, icon(ic, 24), h('span', {}, title));
   mount(main, h('div.k-home', {},
     says.el,
+    tryingNote(),
     h('nav.k-tiles', { 'aria-label': '確かめること' },
       tile('#/phone/receive', '申し送り', c.unread, '未受取', `${c.period}に${c.all}件`, 'all'),
       tile('#/important', '重要', c.important, '未受取', '必ず確かめる', 'imp'),

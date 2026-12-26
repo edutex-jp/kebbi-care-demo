@@ -1,6 +1,7 @@
 import { h, mount, icon, toast, fmt, modal } from '../ui/dom.js';
 import { ILLUST } from '../ui/illust.js';
 import { app } from '../app.js';
+import { tryingNote } from '../pilot/ui.js';
 import { uid, saveHandoffs, saveDraft, loadDraft, clearDraft } from '../store.js';
 import { createListener, openMicLevel, speak, stopSpeaking, browserSttAvailable } from '../adapters/speech.js';
 import { summarize } from '../adapters/ai.js';
@@ -65,6 +66,7 @@ export function handoffView(main) {
 
   const body = h('div.handoff-body');
   mount(main,
+    isPilot ? tryingNote() : null,
     h('section.page-head', {},
       h('div.page-ill', { html: ILLUST.handoff }),
       h('div', {},
