@@ -1,9 +1,13 @@
+import { isPilot } from '../mode.js';
+import { maskForAi } from '../core/privacy.js';
+import { rosterView } from '../pilot/views/roster.js';
+import { connectView } from '../pilot/views/connect.js';
+import { adminGate } from '../pilot/ui.js';
 import { h, mount, icon, toast, fmt, download, modal } from '../ui/dom.js';
 import { ILLUST } from '../ui/illust.js';
 import { app, setSession, lockedView } from '../app.js';
 import { db, audit, exportBackup, restoreBackup, ensureSeed } from '../store.js';
-import { exportHandoffCsv, exportHealthCsv, exportQuestionsCsv, exportVitalsCsv, importCsv } from '../core/csv.js';
-import { CATEGORIES } from '../core/categories.js';
+import { exportHandoffCsv, exportHealthCsv, exportQuestionsCsv, exportVitalsCsv, importCsv, toCsv } from '../core/csv.js';
 import { loadSettings, saveSettings, gatewayToken } from '../settings.js';
 import { gatewayHealth } from '../adapters/gateway.js';
 import { browserSttAvailable, speak } from '../adapters/speech.js';
@@ -24,19 +28,20 @@ const TABS = [
   ['kasan', 'doc', '加算レポート'],
   ['caresoft', 'plug', '介護ソフト連携'],
   ['trust', 'sparkle', 'AIの信頼性'],
+  ...(isPilot ? [['roster', 'users', '名簿・顔写真']] : []),
   ['data', 'download', 'データ・CSV'],
-  ['integrations', 'plug', '外部API連携'],
+  ['integrations', 'plug', isPilot ? 'つなぎ先と端末' : '外部API連携'],
   ['audit', 'shield', '操作ログ'],
 ];
 
 const NEEDS = { health: 'health', caresoft: 'caresoft' }; // プランで出し分けるタブ
 export function adminView(main, tab = 'dashboard') {
   if (NEEDS[tab] && !app.has(NEEDS[tab])) return lockedView(NEEDS[tab])(main);
-  const view = { dashboard, records, residents, health, data, integrations, audit: auditView, kasan: kasanView, caresoft: caresoftView, trust: trustView }[tab] || dashboard;
+  const view = { ...(isPilot ? { roster: rosterView } : {}), dashboard, records, residents, health, data, integrations: isPilot ? connectView : integrations, audit: auditView, kasan: kasanView, caresoft: caresoftView, trust: trustView }[tab] || dashboard;
   const body = h('div.admin-body');
   mount(main,
     h('section.admin-head', {},
-      h('div', {}, h('h1', {}, '管理DB'), h('p', {}, `${app.site()?.name || ''}｜端末内の Care Memory（利用者IDで統合）`)),
+      h('div', {}, h('h1', {}, '管理DB'), h('p', {}, `${app.site()?.name || ''}｜${isPilot ? 'ドライブと同期している記録' : '端末内の Care Memory（利用者IDで統合）'}`)),
       h('nav.admin-tabs', { 'aria-label': '管理DBのメニュー' }, TABS.filter(([k]) => !NEEDS[k] || app.has(NEEDS[k])).map(([k, ic, label]) => h('a', { href: `#/admin/${k}`, class: k === tab ? 'active' : '', 'aria-current': k === tab ? 'page' : null }, icon(ic, 18), label)))),
     body);
   if (tab === 'dashboard') guide('admin_intro');
@@ -47,6 +52,7 @@ const inSite = r => r.site_id === app.session.site_id && !!app.resident(r.reside
 const siteRecords = () => app.data.records.filter(inSite);
 const inDays = (iso, d) => Date.now() - new Date(iso).getTime() < d * 86400e3;
 const needAdmin = (body) => {
+  if (isPilot) { if (app.session.admin && Date.parse(app.session.admin_until || 0) > Date.now()) return false; adminGate(body); return true; }
   if (app.session.admin) return false;
   mount(body, h('div.card', {}, h('h2', {}, '管理者だけが使えます'), h('p', {}, '「管理者 デモ」でログインし直してください（デモPINは同じです）。')));
   return true;
@@ -73,13 +79,13 @@ function dashboard(body) {
       h('div.toolbar', {}, h('label', {}, '期間 ', h('select', { onchange: (e) => { days = +e.target.value; draw(); } }, [7, 14, 30].map((n) => h('option', { value: n, selected: n === days }, `直近${n}日`)))),
         h('button.btn.ghost', { onclick: () => download(`kpi_${new Date().toISOString().slice(0, 10)}.csv`, kpiCsv(ho)) }, icon('download', 18), '効果データCSV')),
       h('div.kpis', {},
-        kpi('申し送り（直近${days}日）', ho.length, '件', `${here.length}人中${new Set(ho.map((r) => r.resident_id)).size}人分`),
+        kpi(`申し送り（直近${days}日）`, ho.length, '件', `${here.length}人中${new Set(ho.map((r) => r.resident_id)).size}人分`),
         kpi(`全担当者確認率（直近${days}日）`, expected ? Math.round(100 * actual / expected) : '—', expected ? '%' : '', expected ? `受取 ${actual}/${expected}人分（分母＝申し送り${ho.length}件×記録者以外の担当職員。1件でも受取あり ${received}/${ho.length}件）` : '受取対象者なし'),
-        kpi('1件あたりの入力（直近${days}日）', avgSec, '秒', '話す〜確定まで（自動計測）'),
-        kpi('確定時に修正（直近${days}日）', ho.length ? Math.round((edited / ho.length) * 100) : '—', ho.length ? '%' : '', 'AI要約を職員が直した割合'),
-        kpi('健康チェック実施（直近${days}日）', hc.length, '回', `${checkedRes}/${here.length}人が実施`),
-        kpi('要フォロー（直近${days}日）', follow, '人', '職員の確認をおすすめする回答があった利用者', follow ? 'warn' : ''),
-        kpi('未確認（直近${days}日）', unreviewed, '件', '職員の確認がまだの健康チェック', unreviewed ? 'warn' : '')),
+        kpi(`1件あたりの入力（直近${days}日）`, avgSec, '秒', '話す〜確定まで（自動計測）'),
+        kpi(`確定時に修正（直近${days}日）`, ho.length ? Math.round((edited / ho.length) * 100) : '—', ho.length ? '%' : '', 'AI要約を職員が直した割合'),
+        kpi(`健康チェック実施（直近${days}日）`, hc.length, '回', `${checkedRes}/${here.length}人が実施`),
+        kpi(`要フォロー（直近${days}日）`, follow, '人', '職員の確認をおすすめする回答があった利用者', follow ? 'warn' : ''),
+        kpi(`未確認（直近${days}日）`, unreviewed, '件', '職員の確認がまだの健康チェック', unreviewed ? 'warn' : '')),
       h('div.card', {}, h('h2', {}, '日ごとの記録'),
         h('div.chart', { role: 'img', 'aria-label': `直近${days}日の日ごとの記録件数` }, perDay.map((x) => h('div.col', {},
           h('div.stack', {}, h('span.hc', { style: { height: `${(x.hc / max) * 100}%` }, title: `健康チェック ${x.hc}` }), h('span.ho', { style: { height: `${(x.ho / max) * 100}%` }, title: `申し送り ${x.ho}` })),
@@ -148,10 +154,12 @@ function residents(body) {
 
 // ---------------------------------------------------------------- 健康チェック
 function health(body) {
-  let onlyUnreviewed = false, limit = 80;
+  let onlyUnreviewed = false, limit = 80, period = 0, selected = '';
   const draw = () => {
-    const here = app.residentsHere();
-    const hc = siteRecords().filter((r) => r.type === 'health');
+    const all = app.residentsHere();
+    const here = all.filter(r=>!selected||r.resident_id===selected);
+    const hc = siteRecords().filter(r=>r.type==='health' && (!selected||r.resident_id===selected) &&
+      (!period||Date.now()-new Date(r.recorded_at)<period*86400000));
     const rows = here.map((res) => {
       const mine = hc.filter((r) => r.resident_id === res.resident_id);
       const last = mine[0];
@@ -163,6 +171,11 @@ function health(body) {
     const answers = filtered.slice(0, limit);
     mount(body,
       h('div.card', {}, h('h2', {}, '利用者ごとの状況'),
+        h('div.toolbar',{},
+          h('label',{},'期間 ',h('select',{onchange:e=>{period=+e.target.value;limit=80;draw();}},
+            [0,7,30,90].map(n=>h('option',{value:n,selected:period===n},n?'直近'+n+'日':'全期間')))),
+          h('label',{},'利用者 ',h('select',{onchange:e=>{selected=e.target.value;limit=80;draw();}},
+            h('option',{value:''},'すべての利用者'),all.map(r=>h('option',{value:r.resident_id,selected:r.resident_id===selected},r.display_name))))),
         h('div.table-wrap', {}, h('table.records', {}, h('thead', {}, h('tr', {}, ['利用者', '状況', '最新', '回数', '未確認', '最新のバイタル（参考値）'].map((t) => h('th', { scope: 'col' }, t)))),
           h('tbody', {}, rows.map((x) => h('tr', { tabindex: 0, onclick: () => app.go(`/resident/${x.res.resident_id}`) },
             h('td', {}, h('a', { href: '#/resident/' + x.res.resident_id }, x.res.display_name)), h('td', {}, h('span.pill', { class: x.status === '実施済み' ? 'ok' : 'warn' }, x.status)), h('td', {}, x.last ? fmt.dt(x.last.recorded_at) : '—'), h('td', {}, String(x.count)), h('td', {}, String(x.unreviewed)), h('td', {}, x.vital ? h('a', { href: '#/resident/' + x.res.resident_id }, fmt.dt(x.vital.measured_at) + '　' + x.vital.pulse_bpm + ' 回/分' + (x.vital.engine === 'life-scan-ez' ? '（Life Scan）' : '')) : h('a', { href: '#/resident/' + x.res.resident_id }, 'バイタル推移を見る')))))))),
@@ -170,7 +183,7 @@ function health(body) {
       h('div.card', {},
         h('div.card-head', {}, h('h2', {}, '回答一覧'),
           h('label.check', {}, h('input', { type: 'checkbox', checked: onlyUnreviewed, onchange: (e) => { onlyUnreviewed = e.target.checked; limit = 80; draw(); } }), '未確認だけ表示'),
-          h('button.btn.ghost', { onclick: () => download('health_check_answer_list.csv', exportHealthCsv(hc)) }, icon('download', 18), '回答CSVを保存')),
+          h('button.btn.ghost', { onclick: () => download('health_check_answer_list.csv', exportHealthCsv(filtered)) }, icon('download', 18), '絞り込んだ回答CSVを保存')),
         h('div.table-wrap', {}, h('table.records', {}, h('thead', {}, h('tr', {}, ['日時', '利用者', '設問・回答原文', 'AI要約', '確認'].map((t) => h('th', { scope: 'col' }, t)))),
           h('tbody', {}, answers.flatMap((r) => r.answers.map((a, i) => h('tr', { class: a.follow ? 'warn' : '' },
             h('td', {}, i ? '' : fmt.dt(r.recorded_at)), h('td', {}, i ? '' : app.resident(r.resident_id)?.display_name || ''), h('td', {}, h('b', {}, `${a.id} `), a.answer, a.audio_id ? h('button.btn.ghost.small', { type: 'button', onclick: () => playAudio(a.audio_id).catch((e) => toast(e.message, 'error')) }, icon('play', 16), '録音を聞く') : null), h('td', {}, a.summary), h('td', {}, i ? '' : r.review ? '済' : h('a.link', { href: `#/resident/${r.resident_id}/health/${encodeURIComponent(r.id)}` }, '確認する'))))))))));
@@ -200,7 +213,17 @@ function data(body) {
         for (const r of out.records) fresh.push(r);
         for (const x of out.errors) errs.push(`${file.name} ${x.line}行目：${x.message}`);
       }
-      if (fresh.length) await db.addRecords(fresh);
+      const canImport = fresh.length > 0 && errs.length===0;
+      const approved=await modal('記録をマスタと照合しました',h('div',{},
+        h('p',{},(app.site()?.name||'')+'　新しく登録 '+fresh.length+'件　修正が必要 '+errs.length+'件'),
+        errs.length?h('ul',{},errs.slice(0,30).map(x=>h('li',{},x))):null,
+        h('p.muted',{},canImport?'日時と利用者を確認してください。':'保存していません。重複やエラーを解消してから再照合してください。'),
+        h('div.table-wrap',{},h('table.records',{},h('tbody',{},fresh.map(r=>h('tr',{},
+          h('td',{},fmt.dt(r.recorded_at)),h('td',{},app.resident(r.resident_id)?.display_name||'—'),
+          h('td',{},r.type==='health'?'健康チェック':'申し送り'))))))),
+        [{label:'閉じる',value:false},...(canImport?[{label:'確認した内容を取り込む',value:true,kind:'primary'}]:[])]);
+      if(!approved||!canImport||!body.isConnected||app.session!==session||!app.session?.admin)return;
+      await db.addRecords(fresh);
     } catch {
       toast('取り込みを中止しました。ファイル、記録IDの重複、端末の空き容量を確認してください。', 'error');
       return;
@@ -209,7 +232,7 @@ function data(body) {
     await app.refresh();
     if (!body.isConnected || app.session !== session) return;
     toast(`新しく${fresh.length}件を取り込みました${errs.length ? `（エラー${errs.length}件）` : ''}`, errs.length ? 'error' : 'ok');
-    if (errs.length) modal('取り込めなかった行', h('ul', {}, errs.slice(0, 30).map(x => h('li', {}, x))), [{ label: '閉じる', value: null, kind: 'primary' }]);
+
   } });
   const jsonInput = h('input', { type: 'file', accept: '.json,application/json', onchange: async (e) => {
     try {
@@ -236,14 +259,15 @@ function data(body) {
       exp('健康チェックの回答', 'health_check_answer_list.csv', '実施日時、利用者ID、4問の回答原文・AI要約', () => download(`health_check_answer_list_${stamp}.csv`, exportHealthCsv(recs))),
       exp('健康チェックの設問', 'health_check_question_list.csv', '設問IDと設問文（21問）', () => download('health_check_question_list.csv', exportQuestionsCsv())),
       exp('バイタル（参考値）', 'vitals.csv', '推定脈拍・品質・解析元・Life Scanの取込値', () => download(`vitals_${stamp}.csv`, exportVitalsCsv(app.data.vitals.filter(inSite)))),
+      exp('重要の印（学習・見直し用）', 'important_marks.csv', '項目の文章（名前は記号）、自動の印の理由、職員が付けた・外した', () => download(`important_marks_${stamp}.csv`, marksCsv())),
       exp('バックアップ（全データ）', 'JSON', '端末内のCare Memoryを丸ごと保存', async () => {
         try { download(`kebbi-care-mobile_backup_${stamp}.json`, JSON.stringify(await exportBackup()), 'application/json'); }
         catch { toast('バックアップを作成できませんでした。空き容量や録音を確認してください。', 'error'); }
       })),
     h('div.card', {}, h('h2', {}, '取り込み'),
-      h('p', {}, 'Kebbiや既存の管理DBが書き出したCSV（申し送り・健康チェック回答）を取り込めます。施設と利用者IDを照合します。同じ記録IDは最初の1件を残し、重複行をお知らせします。'),
-      h('div.row-actions', {}, h('label.btn.ghost', {}, icon('upload', 18), 'CSVを選ぶ', fileInput), h('label.btn.ghost', {}, icon('sync', 18), 'バックアップから復元', jsonInput))),
-    h('div.card.danger', {}, h('h2', {}, 'デモデータを作り直す'), h('p', {}, '端末内のデータを消して、架空のデモデータに戻します。'),
+      h('p', {}, 'Kebbiや既存の管理DBが書き出したCSV（申し送り・健康チェック回答）を取り込めます。施設と利用者IDを照合します。重複やエラーがある間は保存できません。'),
+      h('div.row-actions', {}, h('label.btn.ghost', {}, icon('upload', 18), 'CSVを選ぶ', fileInput), isPilot ? null : h('label.btn.ghost', {}, icon('sync', 18), 'バックアップから復元', jsonInput))),
+    isPilot ? null : h('div.card.danger', {}, h('h2', {}, 'デモデータを作り直す'), h('p', {}, '端末内のデータを消して、架空のデモデータに戻します。'),
       h('button.btn.danger', { onclick: async () => {
         const ok = await modal('デモデータを作り直しますか？', h('p', {}, 'この端末に保存した記録はすべて消えます。先にバックアップを保存してください。'), [{ label: 'やめる', value: false, kind: 'ghost' }, { label: '作り直す', value: true, kind: 'danger' }]);
         if (!ok) return;
@@ -252,6 +276,15 @@ function data(body) {
         toast('デモデータを作り直しました');
         app.go('/home');
       } }, '作り直す')));
+}
+/** 自動の印と、職員の☆の記録。文章の氏名は記号にするが、個人データとして扱う。 */
+function marksCsv() {
+  const heads = ['record_id', 'recorded_at', 'category', 'text_masked', 'auto_reason', 'staff_mark', 'staff_id', 'marked_at'];
+  const rows = (app.data.noteList || []).filter((n) => n.kind === 'mark' && n.site_id === app.session.site_id).map((n) => {
+    const r = app.data.records.find((x) => x.id === n.rec);
+    return r ? { record_id: n.rec, recorded_at: r.recorded_at, category: n.cat, text_masked: maskForAi(r.items?.[n.cat] || '', app.data.residents, app.data.staff).text, auto_reason: n.auto || '', staff_mark: n.on ? '1' : '0', staff_id: n.by, marked_at: n.at } : null;
+  }).filter(Boolean);
+  return toCsv(heads, rows);
 }
 const exp = (title, file, desc, fn) => h('div.card.export', {}, h('b', {}, title), h('code', {}, file), h('p', {}, desc), h('button.btn.primary', { onclick: fn }, icon('download', 18), '保存'));
 
@@ -304,7 +337,8 @@ function integrations(body) {
 // ---------------------------------------------------------------- 操作ログ
 async function auditView(body) {
   const list = (await db.all('audit')).sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 150);
-  const names = { login: 'ログイン', logout: 'ログアウト', handoff_save: '申し送りを保存', handoff_receive: '申し送りを受取', handoff_receive_undo: '申し送りの受取を取り消し', vital_save: 'バイタル参考値を保存', health_check: '健康チェック', health_review: '健康チェックを確認', csv_import: 'CSV取込', backup_restore: '復元', settings_save: '設定変更', demo_seed: 'デモデータ作成', tablet_login: 'タブレットで本人確認', caresoft_export: '介護ソフトへ書き出し', caresoft_export_undo: '書き出し済みの印を外す', caresoft_setup: '介護ソフトの設定', kasan_save: '加算レポートに記入', committee_save: '委員会の記録を保存', committee_delete: '委員会の記録を削除', family_note: 'ご家族への連絡文を取り出し' };
+  const names = { login: 'ログイン', logout: 'ログアウト', handoff_save: '申し送りを保存', handoff_receive: '申し送りを受取', handoff_receive_undo: '申し送りの受取を取り消し', vital_save: 'バイタル参考値を保存', health_check: '健康チェック', health_review: '健康チェックを確認', csv_import: 'CSV取込', backup_restore: '復元', settings_save: '設定変更', demo_seed: 'デモデータ作成', tablet_login: 'タブレットで本人確認', caresoft_export: '介護ソフトへ書き出し', caresoft_export_undo: '書き出し済みの印を外す', caresoft_setup: '介護ソフトの設定', kasan_save: '加算レポートに記入', committee_save: '委員会の記録を保存', committee_delete: '委員会の記録を削除', family_note: 'ご家族への連絡文を取り出し', follow_seen: '要フォローを確認', follow_done: '要フォローに対応', follow_open: '要フォローに戻した', important_rule: '重要の決まりを変更', kaizen_delete: '課題を削除',
+    device_register: '端末を登録', device_code: '登録番号を発行', device_revoke: '端末を止めた', admin_open: '管理の画面を開いた', llm_mode: 'AIの切り替え', stt_mode: '文字起こしの切り替え', person_add: '名簿に追加', person_update: '名簿を修正', photo_save: '顔写真を登録', photo_remove: '顔写真を削除', drive_setup: 'ドライブの準備' };
   mount(body, h('div.card', {}, h('h2', {}, '操作ログ（誰が・いつ・何を）'),
     h('div.table-wrap', {}, h('table.records', {}, h('thead', {}, h('tr', {}, ['日時', '職員', '操作', '詳細'].map((t) => h('th', { scope: 'col' }, t)))),
       h('tbody', {}, list.map((a) => h('tr', {}, h('td', {}, fmt.dt(a.at)), h('td', {}, a.staff_id ? app.staffName(a.staff_id) : '—'), h('td', {}, names[a.action] || a.action),

@@ -10,10 +10,10 @@ export function findMentions(text, residents) {
   const t = foldKanji(text);
   const hits = [];
   const index = buildNameIndex(residents);
-  const variantOwners = {};
+  const variantOwners = Object.create(null);
   index.forEach((e) => { (variantOwners[e.variant] = variantOwners[e.variant] || new Set()).add(e.resident_id); });
   index.forEach((e) => {
-    const re = nameRegex(e.variant);
+    const re = nameRegex(e.variant, e.strict);
     let m;
     while ((m = re.exec(t))) {
       const start = m.index;

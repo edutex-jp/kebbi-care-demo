@@ -3,7 +3,7 @@ import { app } from '../app.js';
 import { uid, audit, saveCheck } from '../store.js';
 import { fmt } from '../ui/dom.js';
 import { createAvatar } from '../ui/avatar.js';
-import { stopSpeaking, createListener, browserSttAvailable, recognizeOnce, isFatalSttError, sttErrorMessage } from '../adapters/speech.js';
+import { stopSpeaking, createListener, browserSttAvailable, sttErrorMessage } from '../adapters/speech.js';
 import { startRecording, playBlobs, playAudio, stopAudio } from '../adapters/recorder.js';
 import { showVitalPanel } from '../ui/vital-panel.js';
 import { vitalCheck } from '../ui/vital-check.js';
@@ -15,6 +15,13 @@ import { say as cueSay, textOf, stop as stopGuide, unlockAudio } from '../adapte
 import { voicePicker } from '../ui/voice-picker.js';
 import { keepAwake } from '../ui/wake-lock.js';
 import { tourDone } from '../ui/tour.js';
+import { isPilot } from '../mode.js';
+import { listenAnswer, touchDevice, watchSilence, SILENCE } from '../adapters/answer-voice.js';
+import { saveSettings } from '../settings.js';
+import { pinOf } from '../core/roster-sheet.js';
+import { api } from '../pilot/api.js';
+import { aiHealth } from '../pilot/ai.js';
+import { outbox } from '../store.js';
 
 function kioskTop(title, exitLabel = '職員メニュー') {
   return h('div.kiosk-top', {},
@@ -79,12 +86,12 @@ export function tabletView(main) {
     if (!picked) return mount(pad);
     const res = app.resident(picked);
     mount(pad, h('div.card.pin-card', {},
-      h('div.pin-who', {}, face(res, 64), h('div', {}, h('b', {}, `${res.display_name}さん`), h('span', {}, '利用者番号の下4桁を押してください'), h('b', {}, 'デモ用 ' + res.resident_id.slice(-4)))),
+      h('div.pin-who', {}, face(res, 64), h('div', {}, h('b', {}, `${res.display_name}さん`), h('span', {}, isPilot ? '利用者番号の数字4桁を押してください' : '利用者番号の下4桁を押してください'), isPilot ? null : h('b', {}, 'デモ用 ' + res.resident_id.slice(-4)))),
       h('div.pin-dots.big', {}, [0, 1, 2, 3].map((i) => h('span', { class: i < pin.length ? 'on' : '' }))),
       h('div.keypad.big', {}, ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', app.has('face') ? 'face' : ''].map((k) => !k ? h('span') :
         h('button', { type: 'button', class: k.length > 1 ? 'fn' : '', 'aria-label': k === 'del' ? '1文字消す' : k === 'face' ? '顔で確認' : k, onclick: () => key(k) },
           k === 'del' ? icon('back', 26) : k === 'face' ? icon('camera', 26) : k))),
-      h('p.muted', {}, `利用者番号 ${res.resident_id}`)));
+      h('p.muted', {}, isPilot ? '3桁の番号は、頭に0を付けます（例：U012 → 0012）' : `利用者番号 ${res.resident_id}`)));
   };
   const key = async (k) => {
     if (k === 'face') return faceLogin();
@@ -92,11 +99,12 @@ export function tabletView(main) {
     else if (pin.length < 4) pin += k;
     drawPin();
     if (pin.length === 4) {
-      if (pin === picked.slice(-4)) await enter(picked, 'pin');
+      if (pin === (isPilot ? pinOf(picked) : picked.slice(-4))) await enter(picked, 'pin');
       else { pin = ''; drawPin(); say(av, 'tablet_pin_wrong', bubble); }
     }
   };
   const faceLogin = async () => {
+    if (isPilot) return pilotFace(picked);
     if (loadSettings().face !== 'gateway') { toast('顔認証は外部API（ゲートウェイ）設定時に使えます。今は番号で確認します。', 'error'); return; }
     clearCamera();
     const id = picked;
@@ -117,13 +125,50 @@ export function tabletView(main) {
     finally { closeCamera(v); if (loginCamera?.signal === signal) clearCamera(); }
   };
 
+  // 実証モード：お名前を選ばなくても、お顔だけで始められる
+  const pilotFace = async (expected = null) => {
+    clearCamera();
+    loginCamera = new AbortController();
+    const { signal } = loginCamera;
+    const v = h('video.k-video', { playsinline: true, muted: true });
+    const status = h('p.k-status', { role: 'status' }, 'カメラを準備しています…');
+    const back = () => { clearCamera(); drawPin(); };
+    mount(pad, h('div.card.k-scan', {}, h('div.k-cam', {}, v, h('span.k-ring')), status, h('button.btn.ghost.big', { type: 'button', onclick: back }, 'やめて番号で入る')));
+    pad.scrollIntoView({ block: 'nearest' });
+    caption(av, bubble, 'カメラに、お顔を向けてください。');
+    cueSay('face_start').catch(() => {});
+    try {
+      const { scanFace } = await import('../pilot/face.js');
+      await openCamera(v, signal);
+      const TEXT = { find: 'お顔を枠に合わせてください', near: 'もう少し近づいてください', far: '少し離れてください', many: 'お一人だけで写ってください', hold: 'そのまま、正面を見てください', 'turn-left': 'お顔を、少し横に向けてください', 'turn-right': 'お顔を、少し横に向けてください', front: '正面に戻してください', done: '読み取りました' };
+      let last = '';
+      const seen = await scanFace(v, { signal, gentle: true, onStep: (s) => { if (s === last || signal.aborted) return; status.textContent = TEXT[s]; if (/^turn/.test(s) && !/^turn/.test(last)) cueSay('face_turn').catch(() => {}); if (s === 'front') cueSay('face_front').catch(() => {}); last = s; } });
+      closeCamera(v);
+      const r = await api('/v1/auth/face', { method: 'POST', json: { kind: 'resident', ...seen } });
+      if (signal.aborted) return;
+      if (expected && r.person.id !== expected) throw new Error('選んだ方と、お顔が違うようです。お名前を選び直してください。');
+      picked = r.person.id;
+      clearCamera();
+      await enter(picked, 'face');
+    } catch (e) {
+      if (signal.aborted) return;
+      closeCamera(v); clearCamera();
+      toast(e.name === 'NotAllowedError' ? 'カメラが許可されていません。番号で入ってください。' : e.message, 'error');
+      drawPin();
+      if (picked) cueSay('tablet_pin').catch(() => {});
+    }
+  };
+
+  // お顔の写真が登録されている拠点だけ、お顔のボタンを出す
+  if (isPilot) api('/v1/entry').then((r) => { const b = main.querySelector('.k-face-any'); if (b && r.faces?.resident) b.hidden = false; }).catch(() => {});
   mount(main,
-    kioskTop('共用タブレット・健康チェック'),
+    kioskTop('共用タブレット・健康チェック', isPilot ? '職員の画面へ（ログイン）' : '職員メニュー'),
     h('section.kiosk-stage', {},
       h('div.kiosk-avatar', {}, av.el, bubble,
         h('button.btn.primary.big', { onclick: () => { unlockAudio(); say(av, 'tablet_intro', bubble, true); } }, icon('speaker', 22), 'Kebbiの声を聞く')),
       h('div.kiosk-right', {},
         h('h1', {}, 'お名前を押してください'),
+        isPilot && app.has('face') ? h('button.btn.big.k-face-any', { type: 'button', hidden: true, onclick: () => { unlockAudio(); picked = null; pin = ''; main.querySelectorAll('.kiosk-person').forEach((b) => b.classList.remove('on')); pilotFace(); } }, icon('camera', 26), 'お顔で始める') : null,
         voicePicker('tablet_intro', () => say(av, 'tablet_intro', bubble, true)),
         h('div.kiosk-grid', {}, app.residentsHere().map((r) => {
           const doneToday = app.data.records.some((x) => x.type === 'health' && x.site_id === r.site_id && x.resident_id === r.resident_id && new Date(x.recorded_at).toDateString() === new Date().toDateString());
@@ -189,6 +234,12 @@ export function tabletCheckView(main, rid) {
     window.removeEventListener('pagehide', interruptVoice);
   }, { once: true });
 
+  // 話し終わってから待つ秒数。この画面で変えられる
+  const silenceSec = () => { const v = Number(loadSettings().silenceSec); return SILENCE.some(([x]) => x === v) ? v : 3; };
+  const silencePick = () => h('div.silence-pick', { role: 'group', 'aria-label': '話し終わりを待つ長さ' }, h('span', {}, '話し終わりを待つ'), h('div.k-switch', {}, SILENCE.map(([v, l]) => h('button', { type: 'button', class: v === silenceSec() ? 'on' : '', 'aria-pressed': String(v === silenceSec()), onclick: (e) => {
+    app.settings = saveSettings({ ...loadSettings(), silenceSec: v });
+    e.currentTarget.parentElement.querySelectorAll('button').forEach((b) => { const on = b === e.currentTarget; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  } }, l))));
   const isCogQ = (q) => q.group === 'C';
   const cleanups = new Set();
   const qKeys = (q) => (q.id === 'D1' ? [`name_${rid}`, 'q_D1'] : [`q_${q.id}`]);
@@ -210,7 +261,9 @@ export function tabletCheckView(main, rid) {
       const canRecord = typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
       let busy = false, recordingPending = false;
       let mode = s.stt === 'manual' ? 'none' : gateway ? 'gateway' : browserSttAvailable() && voiceMode() !== 'record' ? 'speech' : canRecord ? 'record' : 'none';
-      const autoStart = mode === 'speech' && s.voiceGuide && voiceMode() === 'speech-ok';
+      // 押さずに始められるのはパソコンだけ。スマホ・タブレットでは、2問目からも毎回押してもらう（押さないと端末がマイクを開かない）
+      const autoStart = mode === 'speech' && s.voiceGuide && voiceMode() === 'speech-ok' && !touchDevice();
+      let unwatch = null;
 
       const replay = h('button.btn.ghost', { onclick: async () => {
         if (active || busy || done) return;
@@ -252,6 +305,7 @@ export function tabletCheckView(main, rid) {
         done = true;
         stopGuide(); stopSpeaking();
         clearInterval(cd); clearTimeout(recTimer);
+        unwatch?.(); unwatch = null;
         if (active) { try { active.abort ? active.abort() : active.stop(); } catch { /* noop */ } active = null; }
         stopAudio();
         av.setState('idle');
@@ -275,43 +329,41 @@ export function tabletCheckView(main, rid) {
       }
 
       function startSpeech() {
-        let gotAny = false;
-        const r = recognizeOnce({
-          onStart: () => { live.textContent = '録音中…お話しください'; },
-          onInterim: (t) => { live.textContent = (text ? `${text} ` : '') + t; },
-          onFinal: (t) => { gotAny = true; text = `${text} ${t}`.trim(); live.textContent = text; setVoiceMode('speech-ok'); },
-          onError: (code) => {
-            if (code === 'no-speech' || code === 'aborted') return;
+        const before = text;
+        const whole = (t) => [before, t].filter(Boolean).join(' ');
+        const r = listenAnswer({
+          start: () => { if (!text) live.textContent = 'お話しください'; },
+          text: (t) => { live.textContent = whole(t); },
+          error: (code) => {
             active = null;
-            if (isFatalSttError(code) && canRecord && code !== 'not-allowed') {
+            if (canRecord && code !== 'not-allowed') {
               // 声を文字にできない端末：録音に切り替える
               mode = 'record'; setVoiceMode('record');
               toast(`${sttErrorMessage(code)} 声を録音して残します。もう一度ボタンを押して話してください。`, 'error');
-            } else {
-              toast(sttErrorMessage(code), 'error');
-              if (code === 'not-allowed') mode = canRecord ? 'record' : 'none';
-            }
+            } else toast(sttErrorMessage(code), 'error');
             av.setState('idle'); drawMic();
           },
-          onEnd: () => {
-            if (!active) return;
+          end: (t) => {
             active = null;
             av.setState('idle');
             if (done) return;
-            if (gotAny && !keep) { drawMic(); setTimeout(() => finish(), 700); return; }
-            if (gotAny && keep) { live.textContent = `${text}（続けて話す時はもう一度押してください）`; drawMic(); return; }
-            if (!text) {
-              misses++;
-              // 2回続けて文字にならない端末（ホーム画面のアプリ版iPhoneなど）は、声を録音して残す方法に切り替える
-              if (misses >= 2 && canRecord && voiceMode() !== 'speech-ok') {
-                mode = 'record'; setVoiceMode('record');
-                live.textContent = 'この端末では声を文字にできないようです。声を録音して残します。もう一度ボタンを押して話してください。';
-              } else live.textContent = '聞き取れませんでした。もう一度ボタンを押して、はっきり話してください。';
+            if (t) {
+              text = whole(t); live.textContent = text; misses = 0; setVoiceMode('speech-ok');
+              drawMic();
+              if (keep) live.textContent = `${text}（続けて話す時は、もう一度押してください）`;
+              else setTimeout(() => { if (!active && !busy) finish(); }, 900);
+              return;
             }
+            misses++;
+            // 2回続けて文字にならない端末（ホーム画面のアプリ版iPhoneなど）は、声を録音して残す方法に切り替える
+            if (misses >= 2 && canRecord && voiceMode() !== 'speech-ok') {
+              mode = 'record'; setVoiceMode('record');
+              live.textContent = 'この端末では声を文字にできないようです。声を録音して残します。もう一度ボタンを押して話してください。';
+            } else live.textContent = '聞き取れませんでした。もう一度ボタンを押して、はっきり話してください。';
             drawMic();
           },
-        });
-        if (!r) { mode = canRecord ? 'record' : 'none'; setVoiceMode('record'); drawMic(); return; }
+        }, { silence: silenceSec() });
+        if (!r) { if (mode === 'speech' && canRecord) { mode = 'record'; setVoiceMode('record'); } drawMic(); return; }
         active = r;
         av.setState('listening');
         drawMic();
@@ -322,9 +374,16 @@ export function tabletCheckView(main, rid) {
           onInterim: (t) => { live.textContent = (text ? `${text} ` : '') + t; },
           onFinal: (t) => { text = `${text} ${t}`.trim(); live.textContent = text; },
           onError: (m) => toast(m, 'error'),
-        }, { engine: 'gateway', chunkMs: 6000 });
-        active = { abort: () => l.abort(), stop: async () => { await l.stop(); if (done) return; active = null; av.setState('idle'); drawMic(); if (text && !keep) setTimeout(() => finish(), 500); } };
-        Promise.resolve(l.start()).catch((e) => { active = null; toast(`マイクを使えません：${e.message}`, 'error'); drawMic(); });
+        }, { engine: 'gateway', chunkMs: 20000 });
+        const g = active = { abort: () => { unwatch?.(); l.abort(); }, stop: async () => { unwatch?.(); unwatch = null; live.textContent = text || '文字にしています…'; busy = true; drawMic(); await l.stop(); busy = false; if (done) return; active = null; av.setState('idle'); drawMic(); if (text && !keep) setTimeout(() => finish(), 500); } };
+        navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(async (stream) => {
+          const off = () => stream.getTracks().forEach((x) => x.stop());
+          if (active !== g) return off();
+          await l.start(stream);
+          const stopWatch = await watchSilence(stream, silenceSec(), () => active === g && g.stop());
+          unwatch = () => { stopWatch(); setTimeout(off, 300); };
+          if (active !== g) { unwatch(); unwatch = null; }
+        }).catch((e) => { active = null; toast(`マイクを使えません：${e.message}`, 'error'); drawMic(); });
         av.setState('listening');
         drawMic();
       }
@@ -341,6 +400,8 @@ export function tabletCheckView(main, rid) {
           drawMic();
           const tick = () => { if (active !== r) return; live.textContent = `録音中 ${fmt.sec((Date.now() - t0) / 1000)}`; recTimer = setTimeout(tick, 500); };
           tick();
+          // 話し終わって静かになったら、選んだ秒数で自動的に止める。大きさを測れない端末では、押して止める
+          watchSilence(r.stream, silenceSec(), () => active === r && stopRec()).then((off) => { if (active === r) unwatch = off; else off(); });
           setTimeout(() => active === r && stopRec(), 60000); // 1分で自動的に止める
         } catch (e) {
           active = null;
@@ -356,6 +417,7 @@ export function tabletCheckView(main, rid) {
         active = null;
         clearTimeout(recTimer);
         av.setState('idle');
+        unwatch?.(); unwatch = null;
         recordingPending = busy = true; drawMic();
         const out = await r.stop();
         recordingPending = busy = false;
@@ -373,6 +435,7 @@ export function tabletCheckView(main, rid) {
       mount(stage.querySelector('.answer-zone'),
         h('div.listen-head', {}, autoStart ? ring : null, h('div', {}, headLine, live)),
         h('div.voice-row', {}, micBtn, playBtn),
+        mode === 'none' ? null : silencePick(),
         h('div.quick', { class: quick.length < 3 ? 'few' : '' }, quick.map((a) => h('button.btn.big', { type: 'button', 'aria-pressed': 'false', onclick: (e) => { e.currentTarget.classList.add('on'); e.currentTarget.setAttribute('aria-pressed', 'true'); finish(a.t, a.f); } }, a.t))),
         h('div.manual-row', {}, manual, h('button.btn.primary', { type: 'button', onclick: () => finish(manual.value || text) }, icon('next', 20), '次へ')), replay);
       drawMic();
@@ -446,6 +509,7 @@ export function tabletCheckView(main, rid) {
     await saveCheck({ record: draft, audio: pendingAudio, staffId: app.session.staff_id, signal: controller.signal });
     if (!alive) return;
     record = draft;
+    if (isPilot) addHealthPoints(draft);
     pendingAudio.length = 0;
     await app.refresh();
     tourDone('health');
@@ -454,6 +518,11 @@ export function tabletCheckView(main, rid) {
     drawSteps(4);
     openVitals(record, summaryList());
     await say(av, [`name_${rid}`, 'check_done'], bubble);
+  }
+  // 実証モード：回答の要点をAIが整理して、記録に付ける。要フォローの印は端末の判定のまま変えない。待たせない
+  async function addHealthPoints(rec) {
+    const ai = await aiHealth(rec.answers, app.data.residents, app.data.staff);
+    if (ai) await outbox.push('ai', app.session?.staff_id || rec.operator || '', { id: rec.id, ai }).catch(() => {});
   }
   function summaryList() {
     return h('details.card', {}, h('summary', {}, '保存したアンケート回答を確認'),

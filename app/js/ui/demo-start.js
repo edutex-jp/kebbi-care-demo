@@ -3,9 +3,12 @@ import { app, setSession } from '../app.js';
 import { audit } from '../store.js';
 import { unlockAudio } from '../adapters/concierge.js';
 import { toast } from './dom.js';
+import { isDemo, switchMode } from '../mode.js';
 
 export async function startDemo() {
   unlockAudio();
+  // 紹介ページなどから押された時は、先にデモモードへ切り替える
+  if (!isDemo) return switchMode('demo', '#/login');
   const staff = app.data.staff.find((s) => s.staff_id === 'S900' && s.admin);
   const site = app.data.sites.find((s) => s.site_id === 'demo-hidamari');
   // 復元したデータなど、デモの職員がいない時は通常のログインへ

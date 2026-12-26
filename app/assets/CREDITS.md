@@ -11,7 +11,7 @@
 ## 音声
 | ファイル | 内容 | 作り方 |
 |---|---|---|
-| assets/voice/announcer-kebbi/*.mp3 | Kebbiの定型案内、質問、相づち、呼びかけ | [Kebbi Studio](https://kebbi-studio-voice-demo.changyaokuang.chatgpt.site/)の自己紹介音源と、同音源を参照した[Qwen3-TTS](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit)による合成音声。音量と前後の間を調整。旧案内の2フォルダの tablet_intro と check_start にも同じ音声を配置 |
+| assets/voice/announcer-kebbi/*.mp3 | Kebbiの定型案内、質問、相づち、呼びかけ | [Kebbi Studio](https://kebbi-studio-voice-demo.changyaokuang.chatgpt.site/)の自己紹介音源と、同音源を参照した[Qwen3-TTS](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit)による合成音声。音量と前後の間を調整。2026年12月26日に、実証モードの案内と、名字の呼びかけ61件（fam_*）を [Qwen3-TTS-12Hz-0.6B-Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base) で追加し、音声認識で読みを照合。旧案内の2フォルダの tablet_intro と check_start にも同じ音声を配置 |
 | assets/voice/announcer-female/*.mp3 | 旧版の女性案内・健康アンケートの質問・相づち | Geminiの日本語音声合成。固有名詞と数字の読みを指定し、間と音量を調整 |
 | assets/voice/announcer-male/*.mp3 | 旧版の男性案内・健康アンケートの質問・相づち | [VOICEVOX Nemo](https://voicevox.hiroshiba.jp/nemo/)（男声2）。一部の読み・アクセント辞書、間、話速、音量を調整 |
 | assets/voice/*.mp3（demo_ 以外） | 旧版の案内音声。新版の案内では未使用 | Style-Bert-VITS2 2.5.0 ＋ 学習済みモデル litagin/style_bert_vits2_jvnv の jvnv-F2-jp（JVNVコーパス、CC BY-SA 4.0） |
@@ -30,3 +30,5 @@ Kebbiのイラスト（assets/img/kebbi-guide.png。画面では、640pxに縮�
 2026年12月の修正で、既存素材から女性の q_D4 の冒頭を補い、q_M5 の前後に余白を追加しました。男女の receive_intro は操作と一致しない一文を外しました。夜勤デモ2本の読みを同じ素材の音節で調整しています。夜勤デモの変更部分にも上記 CC BY-SA 4.0 を適用します。
 
 紹介動画の表紙（assets/video/world-poster.webp）は、Edutex のYouTube動画「kebbi care 活用イメージ」（https://youtu.be/ZZ-jwRLr9oY）の一場面です。映像はAI生成によるイメージです。
+
+顔の読み取り（実証モード）：vendor/face-api/ は [@vladmandic/face-api](https://github.com/vladmandic/face-api) 1.7.15（MIT）です。

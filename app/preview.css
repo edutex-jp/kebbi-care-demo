@@ -1,9 +1,0 @@
-#preview-notice {position:fixed;bottom:20px;z-index:2147483646;inset-inline:0;margin:auto;box-sizing:border-box;width:min(calc(100% - 32px),30rem);font:600 14px/1.65 system-ui,sans-serif;letter-spacing:.015em;padding:14px 22px;background:#132b33;color:white;border-radius:12px;box-shadow:0 5px 20px #081c2b29}
-.edx-caption{font:700 12px/1.6 system-ui,sans-serif;letter-spacing:.14em;color:#285cb1;display:inline-flex;align-items:center;gap:8px}
-.edx-caption:before{content:"";display:block;width:8px;height:8px;border-radius:50%;background:currentColor}
-.edx-copy{font:500 15px/1.9 system-ui,sans-serif;letter-spacing:.02em;color:#465367}
-.login-card .edx-go{font-size:16px;min-height:52px;border-radius:12px;width:100%;margin:4px 0}
-#app .edx-caption{color:#146450}
-#app .edx-copy{margin:8px 0 14px}
-#app .edx-session{background:#f3f9f6;color:#205646;text-align:center;padding:6px 10px;font:600 12px/1.65 system-ui,sans-serif;letter-spacing:.04em}
-a[href="#/contact"],a[href="#/install"],.install-banner,.install-launch,.fb-layer,[href^="mailto:"],input[type="file"]{display:none !important}

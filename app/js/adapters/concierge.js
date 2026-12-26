@@ -2,7 +2,13 @@ import { speak } from './speech.js';
 import { beginOutput, playClip, stopOutput } from './output.js';
 import { loadSettings } from '../settings.js';
 import { guideRate, cueSpokenText } from './voice-profile.js';
+import { isPilot } from '../mode.js';
+import { familyCue } from '../pilot/families.js';
+import { app } from '../app.js';
 export { unlockAudio } from './output.js';
+// 実証モードの名簿は施設ごとに違うため、番号ではなく名字の音声で呼ぶ
+const personOf = (key) => { const id = /^(?:name|hello)_(.+)$/.exec(key)?.[1]; return id && (app.data.residents.find((r) => r.resident_id === id) || app.data.staff.find((s) => s.staff_id === id)); };
+const cueOf = (key) => { if (!isPilot || !/^(?:name|hello)_/.test(key)) return key; return familyCue(personOf(key)); };
 export const stop = stopOutput;
 
 let cues, loading, mouth;
@@ -27,7 +33,7 @@ export const cueText = key => cues?.[key] || '';
 export async function textOf(keys) {
   const map = await loadCues();
   return [keys].flat().map(k => typeof k === 'object' ? k.text :
-    (map[k] || '') + (String(k).startsWith('name_') ? '、' : '')).join('');
+    (isPilot && String(k).startsWith('name_') ? `${String(personOf(k)?.display_name || '').split(/\s+/)[0]}さん` : map[k] || '') + (String(k).startsWith('name_') ? '、' : '')).join('');
 }
 
 export async function say(keys, cb = {}) {
@@ -37,8 +43,9 @@ export async function say(keys, cb = {}) {
   let success = true;
   let blocked = false;
   const output = { onMouth: cb.onMouth, onStart: cb.onStart, onBlocked: () => { blocked = true; } };
-  for (const k of [keys].flat()) {
+  for (const asked of [keys].flat()) {
     if (signal.aborted) return false;
+    const k = typeof asked === 'string' ? cueOf(asked) : asked;
     if (k?.text) {
       if (!await speak(k.text, output, { signal })) success = false;
       continue;

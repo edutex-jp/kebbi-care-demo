@@ -3,12 +3,21 @@
 import { DEMO_SITES, DEMO_RESIDENTS, DEMO_STAFF, DEMO_PIN, DEMO_HANDOFF_SCRIPTS, DEMO_CONCERNS, DEMO_HEALTH_ANSWERS } from './core/demo.js';
 import { summarizeHandoff, extractItems, itemsToSummary } from './core/summarizer.js';
 import { questionSet, summarizeAnswer } from './core/questions.js';
+import { isPilot } from './mode.js';
+import { indexNotes, checkNote } from './core/notes.js';
 
-const DB_NAME = 'kebbi-care-mobile';
+// 実証モードの記録は、デモとは別のデータベースに置く
+const DB_NAME = isPilot ? 'kebbi-care-pilot' : 'kebbi-care-mobile';
 // デモ用の「夜勤職員が録音した申し送り」（合成音声。実在の職員の声ではない）
 export const DEMO_AUDIO_SECONDS = { 'DEMO-AUDIO-hidamari': 34, 'DEMO-AUDIO-sakura': 20 };
 const DB_VER = 2;
 const STORES = ['sites', 'residents', 'staff', 'records', 'vitals', 'audit', 'meta', 'audio'];
+// 実証モードだけ：ドライブへ送る順番待ち。記録と同じ取引で書くので、保存できたのに送られないことがない
+const withOutbox = (names) => (isPilot ? [...names, 'outbox'] : names);
+const newOp = (type, actor, data) => ({ op: uid('OP'), at: new Date().toISOString(), type, actor: actor || '', data });
+const emit = (t, type, actor, data) => { if (isPilot) t.objectStore('outbox').add(newOp(type, actor, data)); };
+const wake = () => { if (isPilot) globalThis.dispatchEvent?.(new CustomEvent('kc-outbox')); };
+const withoutBlob = ({ id }) => ({ id });
 const KEYS = { sites: 'site_id', residents: 'resident_id', staff: 'staff_id', records: 'id', vitals: 'id', audit: 'id', meta: 'key', audio: 'id' };
 
 let dbp = null;
@@ -19,6 +28,7 @@ function open() {
     req.onupgradeneeded = () => {
       const db = req.result;
       STORES.forEach((s) => { if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: KEYS[s] }); });
+      if (isPilot && !db.objectStoreNames.contains('outbox')) db.createObjectStore('outbox', { keyPath: 'n', autoIncrement: true });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -73,11 +83,26 @@ export const db = {
   },
   // 読み込み後に別タブが同じIDを追加しても、上書きせず一括して取り消す。
   addRecords(rows) {
+    if (isPilot) return addRecordsWithOps(rows);
     return tx('records', 'readwrite', s => Promise.all(rows.map(r => reqP(s.add(r)))));
   },
   del: (store, key) => tx(store, 'readwrite', (s) => reqP(s.delete(key))),
   clear: (store) => tx(store, 'readwrite', (s) => reqP(s.clear())),
 };
+
+async function addRecordsWithOps(rows) {
+  const conn = await open();
+  await new Promise((resolve, reject) => {
+    const t = conn.transaction(withOutbox(['records']), 'readwrite');
+    t.oncomplete = () => resolve();
+    t.onabort = () => reject(t.error || new Error('取り込めませんでした。'));
+    for (const r of rows) { t.objectStore('records').add(r); emit(t, 'record', r.staff_id || currentActor, r); }
+  });
+  wake();
+}
+// 記録した人が決まっていない出来事（CSVの取り込みなど）に使う、いまログインしている職員
+let currentActor = '';
+export const setActor = (id) => { currentActor = id || ''; };
 
 export async function sha256(text) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -88,12 +113,21 @@ export const uid = (prefix) => `${prefix}-${Date.now().toString(36)}-${Math.rand
 
 /** 監査ログ（誰が・いつ・何をしたか）。 */
 export async function audit(action, detail = {}, staff_id = '') {
-  try { await db.put('audit', { id: uid('AU'), at: new Date().toISOString(), action, staff_id, ...detail }); }
+  const row = { id: uid('AU'), at: new Date().toISOString(), action, staff_id, ...detail };
+  try {
+    if (!isPilot) await db.put('audit', row);
+    else {
+      const conn = await open();
+      await new Promise((resolve, reject) => { const t = conn.transaction(withOutbox(['audit']), 'readwrite'); t.oncomplete = resolve; t.onabort = () => reject(t.error); t.objectStore('audit').put(row); emit(t, 'audit', staff_id || currentActor, row); });
+      wake();
+    }
+  }
   catch { /* 保存領域が使えない端末でも本処理は止めない */ }
 }
 
 // ---------------------------------------------------------------- 初期データ
 export async function ensureSeed(force = false) {
+  if (isPilot) return false; // 実証モードに架空の記録は入れない
   const seeded = await db.get('meta', 'seeded');
   if (!force) {
     if (seeded?.v === 2) return false;
@@ -182,6 +216,13 @@ function buildDemoHistory() {
       });
     });
   });
+  // 「重要」の例（熱・薬の変更・便）。昨夜の記録として入れておく
+  const night = new Date(Date.now() - 5 * 3600e3).toISOString();
+  [['U1005', '夕食は主食5割でした。寝る前の体温が37.8度あり、水分をすすめました。'], ['U1004', '便が3日出ていません。昨日の受診で、下剤が追加になりました。夜はよく眠られていました。']].forEach(([rid, text]) => {
+    const { items } = extractItems(text);
+    const summary = itemsToSummary(items);
+    out.push({ id: `HO-D${String(++n).padStart(4, '0')}`, type: 'handover', site_id: 'demo-hidamari', resident_id: rid, staff_id: 'S002', recorded_at: night, source_text: text, ai_summary: summary, confirmed_text: summary, items, ai_items: { ...items }, flags: {}, playbacks: [], answers: [], input_seconds: 38, status: 'confirmed', engine: 'local-rules', demo: true, edited: false });
+  });
   return out;
 }
 
@@ -206,10 +247,14 @@ function buildDemoVitals() {
 
 // ---------------------------------------------------------------- まとめて読む
 export async function loadAll() {
-  const [sites, residents, staff, records, vitals] = await Promise.all(['sites', 'residents', 'staff', 'records', 'vitals'].map((s) => db.all(s)));
+  const [sites, masters, staff, records, vitals, meta] = await Promise.all(['sites', 'residents', 'staff', 'records', 'vitals', 'meta'].map((s) => db.all(s)));
+  const noteList = meta.filter((m) => String(m.key).startsWith('note:')).map((m) => m.value);
+  const notes = indexNotes(noteList);
+  // アプリで登録した呼び名を、名簿の呼び名に足す（名簿そのものは書き換えない）
+  const residents = masters.map((r) => (notes.aliases.has(r.resident_id) ? { ...r, aliases: [...new Set([...(r.aliases || []), ...notes.aliases.get(r.resident_id).names])] } : r));
   records.sort((a, b) => (a.recorded_at < b.recorded_at ? 1 : -1));
   vitals.sort((a, b) => (a.measured_at < b.measured_at ? 1 : -1));
-  return { sites, residents, staff, records, vitals };
+  return { sites, residents, staff, records, vitals, notes, noteList };
 }
 
 // JSON.stringify(Blob) は {} になるため、バックアップ時だけ音声をテキスト化する。
@@ -296,14 +341,14 @@ export async function saveCheck({ record, audio = [], vital, staffId, signal }) 
   const stored = await Promise.all(audio.map(audioForStorage));
   if (signal?.aborted) throw new DOMException('中断', 'AbortError');
   return new Promise((resolve, reject) => {
-    const transaction = conn.transaction(['vitals', 'records', 'audio', 'audit'], 'readwrite');
+    const transaction = conn.transaction(withOutbox(['vitals', 'records', 'audio', 'audit']), 'readwrite');
     const cancel = () => { try { transaction.abort(); } catch { /* 確定済み */ } };
     signal?.addEventListener('abort', cancel, { once: true });
     const cleanup = () => signal?.removeEventListener('abort', cancel);
-    transaction.oncomplete = () => { cleanup(); keepStorage(); resolve(); };
+    transaction.oncomplete = () => { cleanup(); keepStorage(); wake(); resolve(); };
     transaction.onabort = () => { cleanup(); reject(transaction.error || new DOMException('中断', 'AbortError')); };
     try {
-      if (vital) transaction.objectStore('vitals').add(vital);
+      if (vital) { transaction.objectStore('vitals').add(vital); emit(transaction, 'vital', staffId, vital); }
       if (record) {
         const records = transaction.objectStore('records');
         if (vital) {
@@ -312,13 +357,16 @@ export async function saveCheck({ record, audio = [], vital, staffId, signal }) 
             const r = read.result;
             if (!r || r.resident_id !== vital.resident_id || r.site_id !== vital.site_id || r.health_result) return cancel();
             records.put({ ...r, health_result: record.health_result });
+            emit(transaction, 'health_result', staffId, { id: r.id, value: record.health_result });
           };
-        } else records.add(record);
+        } else { records.add(record); emit(transaction, 'record', staffId, record); }
       }
-      for (const row of stored) transaction.objectStore('audio').add(row);
-      transaction.objectStore('audit').add({ id: uid('AU'), at: new Date().toISOString(), staff_id: staffId,
+      for (const row of stored) { transaction.objectStore('audio').add(row); emit(transaction, 'audio', staffId, withoutBlob(row)); }
+      const log = { id: uid('AU'), at: new Date().toISOString(), staff_id: staffId,
         action: vital ? 'vital_save' : 'health_check', resident_id: (vital || record).resident_id,
-        record_id: record?.id, follow: record?.follow, vital_id: vital?.id, engine: vital?.engine });
+        record_id: record?.id, follow: record?.follow, vital_id: vital?.id, engine: vital?.engine };
+      transaction.objectStore('audit').add(log);
+      emit(transaction, 'audit', staffId, log);
     } catch (e) { cancel(); reject(e); }
   });
 }
@@ -328,14 +376,16 @@ export async function saveHandoffs(records, audio, seconds, staffId) {
   const row = audio && await audioForStorage(audio);
   const conn = await open();
   return new Promise((resolve, reject) => {
-    const t = conn.transaction(['records', 'audio', 'audit'], 'readwrite');
-    t.oncomplete = () => { keepStorage(); resolve(); };
+    const t = conn.transaction(withOutbox(['records', 'audio', 'audit']), 'readwrite');
+    t.oncomplete = () => { keepStorage(); wake(); resolve(); };
     t.onabort = () => reject(t.error || new Error('申し送りを保存できませんでした。'));
     try {
       if (row) t.objectStore('audio').add(row);
-      for (const record of records) t.objectStore('records').add(record);
-      t.objectStore('audit').add({ id: uid('AU'), at: new Date().toISOString(), staff_id: staffId,
-        action: 'handoff_save', count: records.length, seconds });
+      for (const record of records) { t.objectStore('records').add(record); emit(t, 'record', staffId, record); }
+      if (row) emit(t, 'audio', staffId, withoutBlob(row));
+      const log = { id: uid('AU'), at: new Date().toISOString(), staff_id: staffId, action: 'handoff_save', count: records.length, seconds };
+      t.objectStore('audit').add(log);
+      emit(t, 'audit', staffId, log);
     } catch (e) { t.abort(); reject(e); }
   });
 }
@@ -344,9 +394,9 @@ export async function saveHandoffs(records, audio, seconds, staffId) {
 export async function reviewHealth(record, staffId, memo) {
   const conn = await open();
   return new Promise((resolve, reject) => {
-    const t = conn.transaction(['records', 'audit'], 'readwrite');
+    const t = conn.transaction(withOutbox(['records', 'audit']), 'readwrite');
     const store = t.objectStore('records');
-    t.oncomplete = () => resolve();
+    t.oncomplete = () => { wake(); resolve(); };
     t.onabort = () => reject(new Error('回答が変更されたか、確認済みです。再読み込みしてください。'));
     const req = store.get(record.id);
     req.onsuccess = () => {
@@ -357,7 +407,10 @@ export async function reviewHealth(record, staffId, memo) {
       const at = new Date().toISOString();
       current.review = { staff_id: staffId, at, memo };
       store.put(current);
-      t.objectStore('audit').add({ id: uid('AU'), at, staff_id: staffId, record_id: current.id, action: 'health_review' });
+      const log = { id: uid('AU'), at, staff_id: staffId, record_id: current.id, action: 'health_review' };
+      t.objectStore('audit').add(log);
+      emit(t, 'review', staffId, { id: current.id, review: current.review });
+      emit(t, 'audit', staffId, log);
     };
   });
 }
@@ -365,10 +418,10 @@ export async function reviewHealth(record, staffId, memo) {
 export async function updateReceipt(record, staffId, mode) {
   const conn = await open();
   return new Promise((resolve, reject) => {
-    const t = conn.transaction(['records', 'audit'], 'readwrite');
+    const t = conn.transaction(withOutbox(['records', 'audit']), 'readwrite');
     const store = t.objectStore('records');
     let changed = false, current;
-    t.oncomplete = () => { record.playbacks = current.playbacks || []; resolve(changed); };
+    t.oncomplete = () => { record.playbacks = current.playbacks || []; wake(); resolve(changed); };
     t.onabort = () => reject(t.error || new Error('受取記録を更新できませんでした。'));
     const req = store.get(record.id);
     req.onsuccess = () => {
@@ -381,8 +434,11 @@ export async function updateReceipt(record, staffId, mode) {
       const at = new Date().toISOString();
       current.playbacks = mode ? [...list, { staff_id: staffId, played_at: at, mode }] : list.filter(p => p.staff_id !== staffId);
       store.put(current);
-      t.objectStore('audit').add({ id: uid('AU'), at, staff_id: staffId, record_id: record.id,
-        action: mode ? 'handoff_receive' : 'handoff_receive_undo', mode: mode || mine.mode, received_at: mine?.played_at });
+      const log = { id: uid('AU'), at, staff_id: staffId, record_id: record.id,
+        action: mode ? 'handoff_receive' : 'handoff_receive_undo', mode: mode || mine.mode, received_at: mine?.played_at };
+      t.objectStore('audit').add(log);
+      emit(t, 'receipt', staffId, { id: record.id, staff_id: staffId, mode: mode || null, at });
+      emit(t, 'audit', staffId, log);
       changed = true;
     };
   });
@@ -395,17 +451,34 @@ export const getMeta = async (key) => (await db.get('meta', key))?.value ?? null
 export async function updateMeta(key, change) {
   const conn = await open();
   return new Promise((resolve, reject) => {
-    const t = conn.transaction('meta', 'readwrite');
+    const t = conn.transaction(withOutbox(['meta']), 'readwrite');
     const store = t.objectStore('meta');
     let next;
-    t.oncomplete = () => resolve(next);
+    t.oncomplete = () => { wake(); resolve(next); };
     t.onabort = () => reject(t.error || new Error('保存できませんでした。'));
     const req = store.get(key);
     req.onsuccess = () => {
-      try { next = change(structuredClone(req.result?.value ?? {})); store.put({ key, value: next, at: new Date().toISOString() }); }
+      try { next = change(structuredClone(req.result?.value ?? {})); store.put({ key, value: next, at: new Date().toISOString() }); if (/^(kasan|caresoft):/.test(key)) emit(t, 'meta', currentActor, { key, value: next }); }
       catch (e) { t.abort(); reject(e); }
     };
   });
+}
+
+/** 記録に付け足す書き込み（重要の印・フォロー・呼び名・改善の記録）。まとめて1回で保存する。 */
+export async function saveNotes(list) {
+  const at = new Date().toISOString();
+  const rows = list.map((n) => ({ ...n, at }));
+  const bad = rows.map((n) => checkNote(n)).find(Boolean);
+  if (bad) throw new Error(bad);
+  if (!rows.length) return rows;
+  const conn = await open();
+  await new Promise((resolve, reject) => {
+    const t = conn.transaction(withOutbox(['meta']), 'readwrite');
+    t.oncomplete = () => { keepStorage(); wake(); resolve(); };
+    t.onabort = () => reject(t.error || new Error('保存できませんでした。'));
+    for (const value of rows) { t.objectStore('meta').put({ key: `note:${value.id}`, value, at }); emit(t, 'note', value.by, value); }
+  });
+  return rows;
 }
 
 // ---------------------------------------------------------------- 書きかけの自動保存
@@ -444,9 +517,9 @@ export const clearDraft = (kind, session) => queued(async () => {
 export async function markExported(ids, batch, staffId, vitalIds = [], undoBatch = '') {
   const conn = await open();
   return new Promise((resolve, reject) => {
-    const t = conn.transaction(['records', 'vitals', 'audit'], 'readwrite');
+    const t = conn.transaction(withOutbox(['records', 'vitals', 'audit']), 'readwrite');
     const at = new Date().toISOString();
-    t.oncomplete = () => resolve(at);
+    t.oncomplete = () => { wake(); resolve(at); };
     t.onabort = () => reject(t.error || new Error('書き出しの記録を保存できませんでした。'));
     for (const [name, keys] of [['records', ids], ['vitals', vitalIds]]) {
       const store = t.objectStore(name);
@@ -461,7 +534,10 @@ export async function markExported(ids, batch, staffId, vitalIds = [], undoBatch
         };
       }
     }
-    t.objectStore('audit').add({ id: uid('AU'), at, staff_id: staffId, action: batch ? 'caresoft_export' : 'caresoft_export_undo', count: ids.length + vitalIds.length, batch: batch || undoBatch });
+    const log = { id: uid('AU'), at, staff_id: staffId, action: batch ? 'caresoft_export' : 'caresoft_export_undo', count: ids.length + vitalIds.length, batch: batch || undoBatch };
+    t.objectStore('audit').add(log);
+    emit(t, 'exported', staffId, { records: ids, vitals: vitalIds, exported: batch ? { at, batch, staff_id: staffId } : null });
+    emit(t, 'audit', staffId, log);
   });
 }
 
@@ -502,5 +578,60 @@ export async function shiftDemoDates(days) {
         store.put(r);
       });
     }
+  });
+}
+
+
+// ---------------------------------------------------------------- 実証モードの同期（js/pilot/sync.js から使う）
+export const outbox = {
+  /** 送る順に並んだ未送信の出来事。 */
+  all: async () => (await tx('outbox', 'readonly', (s) => reqP(s.getAll()))).sort((a, b) => a.n - b.n),
+  remove: (ns) => tx('outbox', 'readwrite', (s) => Promise.all(ns.map((n) => reqP(s.delete(n))))),
+  mark: (rows) => tx('outbox', 'readwrite', (s) => Promise.all(rows.map((r) => reqP(s.put(r))))),
+  /** 利用者のログインで、記録に付け足す出来事（AIの要点など）。 */
+  push: async (type, actor, data) => { await tx('outbox', 'readwrite', (s) => reqP(s.add(newOp(type, actor, data)))); wake(); },
+};
+/** 名簿を入れ替える。 */
+export async function saveMasters({ sites, residents, staff }) {
+  const conn = await open();
+  await new Promise((resolve, reject) => {
+    const t = conn.transaction(['sites', 'residents', 'staff'], 'readwrite');
+    t.oncomplete = () => resolve();
+    t.onabort = () => reject(t.error);
+    for (const [name, rows] of [['sites', sites], ['residents', residents], ['staff', staff]]) { const s = t.objectStore(name); s.clear(); rows.forEach((r) => s.put(r)); }
+  });
+}
+/** 届いた出来事を反映する。まだ送っていない自分の操作は、その上に重ねる（画面が一瞬戻るのを防ぐ）。 */
+export async function applyRemote(ops, applyOp, cursorKey, cursor) {
+  const [records, vitals, meta, audits, pending] = await Promise.all([db.all('records'), db.all('vitals'), db.all('meta'), db.all('audit'), outbox.all()]);
+  const map = (rows, key) => new Map(rows.map((r) => [r[key], r]));
+  const state = { records: map(records, 'id'), vitals: map(vitals, 'id'), meta: map(meta, 'key'), audit: map(audits, 'id'), seen: new Set() };
+  const before = Object.fromEntries(['records', 'vitals', 'meta', 'audit'].map((k) => [k, new Map(state[k])]));
+  ops.forEach((o) => applyOp(state, o));
+  pending.filter((o) => o.type !== 'audio').forEach((o) => applyOp(state, { ...o, op: `local:${o.op}` }));
+  const conn = await open();
+  let changed = 0;
+  await new Promise((resolve, reject) => {
+    const t = conn.transaction(['records', 'vitals', 'meta', 'audit'], 'readwrite');
+    t.oncomplete = () => resolve();
+    t.onabort = () => reject(t.error);
+    for (const k of ['records', 'vitals', 'meta', 'audit']) for (const [id, row] of state[k]) if (before[k].get(id) !== row) { if (k !== 'audit') changed++; t.objectStore(k).put(row); }
+    t.objectStore('meta').put({ key: cursorKey, value: cursor, at: new Date().toISOString() });
+  });
+  return changed;
+}
+/** ログアウトの時に、この端末から記録と名簿を消す。まだ送っていないものと、書きかけだけを残す。 */
+export async function purgeLocal() {
+  const pending = await outbox.all();
+  const keepAudio = new Set(pending.filter((o) => o.type === 'audio').map((o) => o.data.id));
+  const conn = await open();
+  await new Promise((resolve, reject) => {
+    const t = conn.transaction(['sites', 'residents', 'staff', 'records', 'vitals', 'audit', 'meta', 'audio'], 'readwrite');
+    t.oncomplete = () => resolve();
+    t.onabort = () => reject(t.error);
+    for (const s of ['sites', 'residents', 'staff', 'records', 'vitals', 'audit']) t.objectStore(s).clear();
+    const each = (name, keep) => { const r = t.objectStore(name).openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return; if (!keep(c.value)) c.delete(); c.continue(); }; };
+    each('meta', (m) => String(m.key).startsWith('draft:'));
+    each('audio', (a) => String(a.id).startsWith('DRAFT:') || keepAudio.has(a.id));
   });
 }

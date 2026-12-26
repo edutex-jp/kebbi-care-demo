@@ -10,12 +10,29 @@ import { printSheet } from '../ui/print.js';
 import { guide } from '../adapters/concierge.js';
 import { tourDone } from '../ui/tour.js';
 import { APP_VERSION } from '../version.js';
+import { splitMinutes } from '../core/minutes.js';
+import { dictate } from '../ui/dictate.js';
+import { kaizenFacts } from './kaizen.js';
 
 const TABS = [['month', '月次レポート'], ['committee', '委員会'], ['work', '業務量'], ['annual', '年1回の実績'], ['device', '機器の説明資料'], ['money', '試算']];
 let current = 'month';
 const today = () => jstStamp(new Date().toISOString()).slice(0, 10);
 const v = (n, unit = '') => (n === null || n === undefined ? '—' : `${n}${unit}`);
 export const ruleNote = () => h('p.rule-note', {}, icon('info', 18), h('span', {}, RULES.current, h('br'), RULES.draft, h('br'), '算定できるかどうかは、指定権者（都道府県・市町村）に確認してください。'));
+
+/** この加算で要ることのうち、このアプリでできることを1枚で示す。 */
+export const coverCard = () => h('details.card.cover-card', {}, h('summary', {}, '生産性向上推進体制加算と、このアプリでできること'),
+  h('p', {}, h('b', {}, '加算（Ⅰ）は、このアプリだけでは取れません。'), '見守り機器・インカムなどの連絡機器・記録の機器の3種類すべてと、取り組みの成果の確認が要ります。'),
+  h('p', {}, h('b', {}, '加算（Ⅱ）は、機器が1種類以上で足ります。'), 'このアプリが「記録の機器」に当たるかは、指定権者（都道府県・市町村）に確かめてください。委員会と業務改善の取り組み、年1回の報告も要ります。'),
+  h('p', {}, '対象は、短期入所・特定施設・グループホーム・小規模多機能・看護小規模多機能・施設のサービスです。通所介護と訪問介護は、いまの通知の一覧にありません。'),
+  h('div.table-wrap', {}, h('table.records.static', {}, h('thead', {}, h('tr', {}, ['要ること', 'このアプリ', '施設ですること'].map((t) => h('th', { scope: 'col' }, t)))), h('tbody', {}, [
+    ['3か月に1回以上の委員会', '○ 議事録・資料・開催の履歴', '開催する。内容を確かめる'],
+    ['業務改善の取り組みの記録', '○ 困りごと → 計画 → 結果のレポート', '取り組みを行う'],
+    ['年1回の実績の報告', '△ 書き写すための控えまで', '勤怠・調査票を集計し、電子申請で提出'],
+    ['記録の機器', '△ 当たるかは指定権者に確認', '確かめてから届け出る'],
+    ['見守り機器・インカムなど', '× ありません', '別に用意する（加算Ⅰは全部、Ⅱはどれか1つ以上）'],
+  ].map((r) => h('tr', {}, r.map((c) => h('td', {}, c)))))) ),
+  h('p.muted', {}, 'すでに加算を取っている施設では、委員会と報告の書類づくりを減らす使い方が中心になります。'), ruleNote());
 
 export async function kasanView(body) {
   const site = app.session.site_id;
@@ -27,6 +44,7 @@ export async function kasanView(body) {
   if (!app.data.records.some((r) => r.site_id === site && ymOf(r.recorded_at) === ym) && app.data.records.some((r) => r.site_id === site && ymOf(r.recorded_at) === months[1])) ym = months[1];
   const pane = h('div.kasan-pane');
   const drafts = new Map();
+  let talk = null;
   const canEdit = !!app.session.admin;
   const input = (month = ym) => ({ records: app.data.records, residents: app.data.residents, staff: app.data.staff, siteId: site, ym: month });
   const store = async (change, action, message) => {
@@ -34,7 +52,7 @@ export async function kasanView(body) {
     catch { toast('保存できませんでした。端末の空き容量を確認してください。', 'error'); return false; }
   };
   const tabs = h('div.sub-tabs', { role: 'group', 'aria-label': '加算レポートの種類' });
-  const drawTabs = () => mount(tabs, TABS.map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(current === k), class: current === k ? 'on' : '', onclick: () => { current = k; drawTabs(); draw(); } }, l))) && tabs.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  const drawTabs = () => mount(tabs, TABS.map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(current === k), class: current === k ? 'on' : '', onclick: () => { talk?.stop(); current = k; drawTabs(); draw(); } }, l))) && tabs.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   const monthPick = (extra) => h('div.toolbar', {}, h('label', {}, '対象の月 ', h('select', { onchange: (e) => { ym = e.target.value; draw(); } }, months.map((m) => h('option', { value: m, selected: m === ym }, monthLabel(m))))), extra);
   const printBtn = (title, node, opt) => h('button.btn.primary', { type: 'button', onclick: () => printSheet(title, node(), opt) }, icon('print', 18), '印刷・PDF');
   const who = () => `${app.site()?.name || ''}　作成 ${today()}`;
@@ -68,7 +86,6 @@ export async function kasanView(body) {
       h('p', {}, (doc.committees || []).filter((c) => c.date.startsWith(ym)).map((c) => `${c.date}（${c.members || '出席者未記入'}）`).join('、') || '開催の記録なし'),
       h('p.sheet-note', {}, `数字は${app.site()?.name || 'この施設'}のこの端末の記録から集計。${s.records ? `記録のある日数 ${s.days}日。` : ''}${RULES.draft}`));
     mount(pane, monthPick([printBtn(`取り組みの記録_${ym}`, sheet), h('button.btn.ghost', { type: 'button', onclick: () => download(`kasan_${ym}.csv`, toCsv(['指標', '今月', '前月', '補足'], rows.map((r) => ({ 指標: r[0], 今月: r[1], 前月: r[2], 補足: r[3] })))) }, icon('download', 18), 'CSV')]),
-      ruleNote(),
       h('div.card', {}, h('h2', {}, `${monthLabel(ym)}の数字`), s.records ? h('div.table-wrap', {}, h('table.records.static', {}, h('thead', {}, h('tr', {}, ['指標', '今月', '前月', '補足'].map((t) => h('th', { scope: 'col' }, t)))), h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, h('b', {}, r[0])), r.slice(1).map((c, i) => h('td', { class: i < 2 ? 'num' : '' }, c))))))) : h('p.muted', {}, 'この月の記録はありません。'),
         canEdit ? h('label.field.inline', {}, h('span', {}, '導入前の1件あたりの記録時間（秒・任意）'), h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 3600, value: doc.baselineSec ?? '', placeholder: '例 240', onchange: async (e) => { const n = e.target.value === '' ? null : Math.min(3600, Math.max(0, Math.round(Number(e.target.value)))); if (await store((d) => ({ ...d, baselineSec: n }), 'kasan_save') && current === 'month' && ym === monthKey) draw(); } })) : null),
       h('div.card', {}, h('h2', {}, '取り組みの過程'), h('p.muted', {}, '審議報告（案）が求める「過程がわかる記録」の様式はまだ示されていません。厚生労働省の改善活動の6つの手順に沿って残しておくと、様式が出た時に書き写せます。'),
@@ -88,7 +105,7 @@ export async function kasanView(body) {
     const busy = [...w.hours].sort((a, b) => (b.record + b.receive) - (a.record + a.receive))[0];
     const facts = {
       safety: `健康チェック ${latest.health}回。確認が必要な回答 ${latest.follow}件（確認済み ${latest.followReviewed}件）。`,
-      burden: `1件あたりの記録時間 平均${v(latest.inputMean, '秒')}。操作が多い時間帯 ${busy && busy.record + busy.receive ? `${busy.hour}時台` : '—'}。`,
+      burden: [`1件あたりの記録時間 平均${v(latest.inputMean, '秒')}。操作が多い時間帯 ${busy && busy.record + busy.receive ? `${busy.hour}時台` : '—'}。`, kaizenFacts() ? `取り組み中の課題：\n${kaizenFacts()}` : ''].filter(Boolean).join('\n'),
       device: `AI要約を職員が直した割合 ${v(latest.editRate, '%')}。アプリの版 ${APP_VERSION}。`,
     };
     const hints = { safety: '例：確認が必要な回答への対応、機器の使い方の見直し', burden: '例：忙しい時間帯の分担、休憩の取り方', device: '例：マイク・カメラ・充電の点検結果', training: '例：使い方、ヒヤリ・ハットの共有、個人情報の扱いの研修日と参加者' };
@@ -98,6 +115,20 @@ export async function kasanView(body) {
         h('tr', {}, h('th', {}, '決めたこと・次の取り組み'), h('td', { style: { whiteSpace: 'pre-wrap' } }, c.decision || '（未記入）')))),
       h('p.sheet-note', {}, `検討事項は現行の通知の4項目に沿っています。${RULES.draft}`));
     const form = { date: today(), members: '', online: false, decision: '', notes: {} };
+    // 会議の内容をまとめて話し、決まった言葉で項目に分ける。分けた後は、必ず人が直す
+    const memo = h('textarea', { rows: 4, maxlength: 12000, 'aria-label': '会議の内容', placeholder: '例：夕方の記録の負担が大きいという意見が出た。来月から入浴の記録をその場で入れることに決まった。' });
+    talk?.stop();
+    talk = dictate(memo, '会議の内容を話して入れる');
+    const share = () => {
+      talk.stop();
+      if (!memo.value.trim()) return toast('先に、会議の内容を入れてください。', 'error');
+      const out = splitMinutes(memo.value);
+      for (const a of AGENDA) if (out[a.id]) form.notes[a.id] = [form.notes[a.id], out[a.id]].filter(Boolean).join('\n');
+      form.decision = [form.decision, out.decision].filter(Boolean).join('\n');
+      pane.querySelectorAll('[data-agenda]').forEach((el) => { el.value = (el.dataset.agenda === 'decision' ? form.decision : form.notes[el.dataset.agenda]) || ''; el.rows = Math.max(2, Math.min(10, el.value.split('\n').length + 1)); });
+      memo.value = out.other;
+      toast(out.other ? '項目に分けました。分けられなかった文は、上の欄に残しています' : '項目に分けました。内容を確かめて直してください');
+    };
     const list = [...(doc.committees || [])].sort((a, b) => (a.date < b.date ? 1 : -1));
     mount(pane, monthPick(),
       h('div.kpis.three', {},
@@ -109,8 +140,9 @@ export async function kasanView(body) {
         h('div.grid-2.tight', {}, h('label.field', {}, h('span', {}, '開催日'), h('input', { type: 'date', value: form.date, onchange: (e) => { form.date = e.target.value; } })),
           h('label.field', {}, h('span', {}, '出席者（職種）'), h('input', { type: 'text', maxlength: 200, placeholder: '例：管理者、看護師、介護職2名', oninput: (e) => { form.members = e.target.value; } }))),
         h('label.check', {}, h('input', { type: 'checkbox', onchange: (e) => { form.online = e.target.checked; } }), 'オンラインで開催'),
-        AGENDA.map((a) => h('label.field', {}, h('span', {}, a.name), facts[a.id] ? h('small.auto-fact', {}, facts[a.id]) : null, h('textarea', { rows: 2, placeholder: hints[a.id], oninput: (e) => { form.notes[a.id] = e.target.value; } }))),
-        h('label.field', {}, h('span', {}, '決めたこと・次の取り組み'), h('textarea', { rows: 2, oninput: (e) => { form.decision = e.target.value; } })),
+        h('div.minutes-box', {}, h('b', {}, '話して議事録を作る'), h('p.muted', {}, '話した文を、決まった言葉で下の項目に分けます（AIは使いません）。参加者の名前や利用者の名前は入れないでください。'), memo, talk.el, h('button.btn.ghost', { type: 'button', onclick: share }, icon('sparkle', 18), '項目に分ける')),
+        AGENDA.map((a) => h('label.field', {}, h('span', {}, a.name), facts[a.id] ? h('small.auto-fact', {}, facts[a.id]) : null, h('textarea', { rows: 2, 'data-agenda': a.id, placeholder: hints[a.id], oninput: (e) => { form.notes[a.id] = e.target.value; } }))),
+        h('label.field', {}, h('span', {}, '決めたこと・次の取り組み'), h('textarea', { rows: 2, 'data-agenda': 'decision', oninput: (e) => { form.decision = e.target.value; } })),
         h('div.row-actions', {}, h('button.btn.primary', { type: 'button', onclick: async () => {
           if (!/^\d{4}-\d{2}-\d{2}$/.test(form.date)) return toast('開催日を入れてください。', 'error');
           const row = { ...form, id: uid('CM'), facts, by: app.session.staff_id };
@@ -201,11 +233,12 @@ export async function kasanView(body) {
   function draw() {
     ({ month, committee, work, annual, device, money: () => mount(pane, moneyCard({ users: app.residentsHere().length })) })[current]();
   }
-  mount(body, tabs, pane);
+  mount(body, coverCard(), h('a.card.kz-topic', { href: '#/kaizen' }, icon('users', 24), h('div', {}, h('b', {}, '困りごと・話し合い'), h('small', {}, '困りごとを集め、小グループの話し合いから、結果のレポートまで')), icon('next', 20, 'chev')), tabs, pane);
   draw();
   drawTabs();
   guide('report_intro');
   tourDone('report');
+  return () => talk?.stop();
 }
 
 /** 費用対効果の試算（導入案内のページからも使う）。 */
