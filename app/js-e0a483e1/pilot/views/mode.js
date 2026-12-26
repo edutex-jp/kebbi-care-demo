@@ -22,8 +22,8 @@ export function modeView(main) {
   pilotConfig().then((c) => {
     const pilot = main.querySelector('.k-mode.pilot');
     if (!c.trial || !pilot) return;
-    pilot.querySelector('b').textContent = '実証モード（練習）';
-    ['お顔か番号でログイン', '記録はこの端末の中だけ', 'マスタ登録シートも試せる'].forEach((t, i) => { pilot.querySelectorAll('li')[i].lastChild.textContent = t; });
+    if (!c.driveApi) pilot.querySelector('b').textContent = '実証モード（練習）';
+    (c.driveApi ? ['設定なしで、すぐ使える', 'お顔か番号でログイン', '番号を1回入れると、ドライブと自動で同期'] : ['お顔か番号でログイン', '記録はこの端末の中だけ', 'マスタ登録シートも試せる']).forEach((t, i) => { pilot.querySelectorAll('li')[i].lastChild.textContent = t; });
     if (c.drive) main.querySelector('.k-links')?.prepend(h('a.link', { href: `${c.drive}?mode=pilot` }, 'Googleドライブとつながる実証モードへ'));
   }).catch(() => {});
   return () => { stop(); if (mode !== 'pilot') document.documentElement.classList.remove('k-warm'); };

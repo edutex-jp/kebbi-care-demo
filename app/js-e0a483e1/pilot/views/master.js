@@ -84,6 +84,7 @@ export async function masterView(body) {
         const r = await api('/v1/admin/book-use', { method: 'POST', json: { id: b.id, site: site.value, use, agreed: true }, timeout: 90000 });
         deviceToken.set(r.device_token);
         await closeSession({ send: false });
+        globalThis.dispatchEvent(new CustomEvent('kc-link'));
         toast(`名簿を切り替えました（${r.site.name}）。新しい名簿の番号で入ってください。`);
         app.go('/login');
       } catch (e) { err.textContent = e.message; go.disabled = false; }

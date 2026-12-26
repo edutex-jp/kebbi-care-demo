@@ -1,6 +1,7 @@
 // 実証モードの通信。つなぎ先は config.json の pilotApi で決まる。
-//  空の時 … 練習：この端末の中で、本番と同じ中継サーバーのコードを動かす（擬似ドライブ・擬似AI。外へは何も送らない）
-//  URL の時 … 本番：AWS の中継サーバー → Googleドライブ・さくらのAI Engine
+//  空の時 … この端末の中で、本番と同じ中継サーバーのコードを動かす。どの端末でも、設定なしで使える
+//           driveApi があれば、管理DBの「Googleドライブに接続する」を押した時だけ、AWS の中継サーバーとやり取りする（local.js）
+//  URL の時 … いつもつなぐ：AWS の中継サーバー → Googleドライブ・さくらのAI Engine
 import { setFeatures } from './features.js';
 
 const DEVICE = 'kcp.device', SESSION = 'kcp.session';
@@ -29,31 +30,31 @@ export async function pilotConfig() {
   try { const r = await fetch('config.json', { cache: 'no-cache' }); if (r.ok) c = await r.json(); } catch { /* 電波がない時は、前に覚えたつなぎ先を使う */ }
   const saved = store.get(localStorage, 'kcp.api');
   const api = typeof c.pilotApi === 'string' ? c.pilotApi.replace(/\/+$/, '') : saved;
-  if (api && !/^https:\/\/[a-z0-9.-]+(?::\d+)?$|^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(api)) throw new ApiError('config', 'つなぎ先の設定を確認してください（config.json）。');
+  const driveApi = api ? '' : typeof c.driveApi === 'string' ? c.driveApi.replace(/\/+$/, '') : store.get(localStorage, 'kcp.drive');
+  for (const u of [api, driveApi]) if (u && !/^https:\/\/[a-z0-9.-]+(?::\d+)?$|^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(u)) throw new ApiError('config', 'つなぎ先の設定を確認してください（config.json）。');
   store.set(localStorage, 'kcp.api', api);
+  store.set(localStorage, 'kcp.drive', driveApi);
   // 練習だけの公開先（GitHub Pages など）から、ドライブとつながる画面へ案内するアドレス
   const drive = !api && /^https:\/\/[a-z0-9.-]+\/$/.test(c.pilotUrl || '') ? c.pilotUrl : '';
-  config = { api, trial: !api, drive };
+  config = { api, trial: !api, drive, driveApi };
   return config;
 }
 
-let trial = null;
-async function trialHandle(req) {
-  trial ||= import('./trial.js').then((m) => m.startTrial());
-  return (await trial).handle(req);
-}
-export const trialService = async () => { trial ||= import('./trial.js').then((m) => m.startTrial()); return trial; };
+let local = null;
+/** この端末の中の中継サーバー（練習の入れ物と、つないだ後のドライブの控え）。 */
+export const localService = () => (local ||= import('./local.js').then(async (m) => m.startLocal((await pilotConfig()).driveApi)));
+const localHandle = async (req) => (await localService()).handle(req);
 
 /** 中継サーバーを1回呼ぶ。戻り値はJSON（expect: 'bytes' の時は { bytes, mime, size, version }）。 */
 export async function api(path, { method = 'GET', json, body, headers = {}, timeout = 30000, expect = 'json', signal } = {}) {
-  const { api: base, trial: local } = await pilotConfig();
+  const { api: base, trial: inside } = await pilotConfig();
   const h = { ...headers, ...(deviceToken.get() ? { 'x-kc-device': deviceToken.get() } : {}), ...(session ? { authorization: `Bearer ${session}` } : {}), ...(json !== undefined ? { 'content-type': 'application/json' } : {}) };
   const data = json !== undefined ? JSON.stringify(json) : body;
   let res;
-  if (local) {
+  if (inside) {
     const [p, q = ''] = path.split('?');
     const bytes = data === undefined ? null : typeof data === 'string' ? new TextEncoder().encode(data) : data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
-    const out = await trialHandle({ method, path: p, query: Object.fromEntries(new URLSearchParams(q)), headers: h, body: bytes, ip: 'local' });
+    const out = await localHandle({ method, path: p, query: Object.fromEntries(new URLSearchParams(q)), headers: h, body: bytes, ip: 'local' });
     if (signal?.aborted) throw new DOMException('中断', 'AbortError');
     res = { status: out.status, json: out.json, bytes: out.bytes, mime: out.mime, header: (k) => out.headers?.[k] };
   } else {

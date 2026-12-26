@@ -1,7 +1,8 @@
 // 実証モードで共通に使う画面の部品。
-import { h, mount, icon, toast } from '../ui/dom.js';
+import { h, mount, icon, toast, fmt } from '../ui/dom.js';
 import { kebbiImage } from '../ui/avatar.js';
-import { render } from '../app.js';
+import { app, render } from '../app.js';
+import { localService } from './api.js';
 import { elevate } from './session.js';
 import { syncState, syncNow } from './sync.js';
 import { features } from './features.js';
@@ -37,6 +38,7 @@ export function pinPad({ onDone, length = 4, show = false }) {
 
 /** 記録がドライブに届いているかを示す印。押すと、その場で送り直す。 */
 export function syncChip() {
+  if (features.link) return linkChip();
   const el = h('button.top-btn.k-sync', { type: 'button', onclick: async () => { const ok = await syncNow(); toast(ok ? '記録をそろえました' : syncState.message || 'いまは送れません。つながると自動で送ります。', ok ? 'ok' : 'error'); } });
   const place = features.drive === 'google' ? 'ドライブ' : '練習用ドライブ';
   const draw = () => {
@@ -48,6 +50,23 @@ export function syncChip() {
   };
   const on = () => { if (!el.isConnected && on.shown) return window.removeEventListener('kc-sync', on); on.shown ||= el.isConnected; draw(); };
   window.addEventListener('kc-sync', on);
+  draw();
+  return el;
+}
+
+/** ドライブとのつながりの印。まだ送れていない件数を、いつも見える所に出す。 */
+function linkChip() {
+  const el = h('button.top-btn.k-sync', { type: 'button', onclick: () => app.go(features.link?.on || !features.link?.can ? '/admin' : '/connect') });
+  const draw = async () => {
+    const i = await (await localService()).info().catch(() => null);
+    if (!i) return;
+    const [ic, label, cls, long] = !i.on && !i.can ? ['phone', 'この端末だけ', 'ok', '記録はこの端末の中だけにあります'] : !i.on ? ['plug', 'つなぐ', 'wait', 'まだ施設の名簿につないでいません。押すと、つなぎ方を開きます'] : i.broken ? ['info', 'つなぎ直し', 'bad', 'ドライブにつなぎ直してください'] : i.error ? ['clock', i.waiting ? `電波待ち ${i.waiting}` : '電波待ち', 'wait', `ドライブにつながっていません。最後の更新は${fmt.dt(i.last)}です。つながると自動で送ります`] : i.waiting ? ['sync', '送信中', 'wait', `ドライブに${i.waiting}件を送っています`] : ['check', '保存ずみ', 'ok', `ドライブに保存ずみです（${fmt.dt(i.last)}）。押すと、管理DBを開きます`];
+    el.className = `top-btn k-sync ${cls}`;
+    el.setAttribute('aria-label', long); el.title = long;
+    mount(el, icon(ic, 18), h('span', {}, label));
+  };
+  const on = () => { if (!el.isConnected && on.shown) { window.removeEventListener('kc-link', on); return window.removeEventListener('kc-sync', on); } on.shown ||= el.isConnected; clearTimeout(on.t); on.t = setTimeout(draw, 250); };
+  window.addEventListener('kc-link', on); window.addEventListener('kc-sync', on);
   draw();
   return el;
 }

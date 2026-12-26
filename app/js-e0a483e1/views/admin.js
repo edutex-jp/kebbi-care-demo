@@ -2,6 +2,7 @@ import { isPilot } from '../mode.js';
 import { maskForAi } from '../core/privacy.js';
 import { rosterView } from '../pilot/views/roster.js';
 import { masterView } from '../pilot/views/master.js';
+import { driveCard } from '../pilot/views/drive-card.js';
 import { staffTab, fixBox, needsFix, waitingFix, rawText, seesRaw, residentLink, staffLink } from './people.js';
 import { connectView } from '../pilot/views/connect.js';
 import { adminGate } from '../pilot/ui.js';
@@ -45,6 +46,7 @@ export function adminView(main, tab = 'dashboard') {
   const view = { ...(isPilot ? { roster: rosterView, master: masterView } : {}), dashboard, records, fix: (b) => records(b, 'fix'), residents, staff: staffTab, health, data, integrations: isPilot ? connectView : integrations, audit: auditView, kasan: kasanView, caresoft: caresoftView, trust: trustView }[tab] || dashboard;
   const body = h('div.admin-body');
   mount(main,
+    isPilot && features.link ? driveCard() : null,
     h('section.admin-head', {},
       h('div', {}, h('h1', {}, '管理DB'), h('p', {}, `${app.site()?.name || ''}｜${isPilot ? (features.trial ? 'この端末の中だけの記録（練習）' : 'ドライブと同期している記録') : '端末内の Care Memory（利用者IDで統合）'}`)),
       h('nav.admin-tabs', { 'aria-label': '管理DBのメニュー' }, TABS.filter(([k]) => !NEEDS[k] || app.has(NEEDS[k])).map(([k, ic, label]) => h('a', { href: `#/admin/${k}`, class: k === (tab === 'fix' ? 'records' : tab) ? 'active' : '', 'aria-current': k === tab ? 'page' : null }, icon(ic, 18), label)))),

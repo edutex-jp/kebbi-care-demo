@@ -8,6 +8,7 @@ import { features } from '../features.js';
 import { aiName } from '../ai.js';
 import { voicePicker } from '../../ui/voice-picker.js';
 import { waitingFix } from '../../views/people.js';
+import { staleNote } from './drive-card.js';
 
 export function pilotHomeView(main) {
   const me = app.me();
@@ -24,6 +25,7 @@ export function pilotHomeView(main) {
   mount(main, h('div.k-home', {},
     says.el,
     tryingNote(),
+    features.link?.on ? staleNote() : null,
     h('nav.k-tiles', { 'aria-label': '確かめること' },
       tile('#/phone/receive', '申し送り', c.unread, '未受取', `${c.period}に${c.all}件`, 'all'),
       tile('#/important', '重要', c.important, '未受取', '必ず確かめる', 'imp'),
