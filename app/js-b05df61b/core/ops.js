@@ -21,12 +21,14 @@ export function checkOp(o, who) {
     return o.type === 'audit' ? '' : 'この操作はできません';
   }
   if (!staffHere(o.actor)) return '記録した職員が名簿にありません';
+  const perm = who.staff.find((s) => s.staff_id === o.actor)?.perm; // 権限（役割別）の表。ない時は制限なし
   switch (o.type) {
     case 'record':
       if (!idOk(d.id) || d.site_id !== who.site || !resident(d.resident_id) || !['handover', 'health'].includes(d.type) || !isoOk(d.recorded_at)) return '拠点か利用者が名簿と合いません';
       if (d.type === 'handover' && !staffHere(d.staff_id)) return '記録した職員が名簿にありません';
+      if (d.type === 'handover' && perm?.write === false) return '申し送りを入力できる役割ではありません（権限の表）';
       return '';
-    case 'note': return d.by !== o.actor ? '書いた職員が違います' : checkNote(d, { site: who.site, staffHere, resident });
+    case 'note': return d.by !== o.actor ? '書いた職員が違います' : d.kind === 'fix' && perm?.fix === false ? '内容を確定できる役割ではありません（権限の表）' : checkNote(d, { site: who.site, staffHere, resident });
     case 'vital': return idOk(d.id) && d.site_id === who.site && resident(d.resident_id) ? '' : '拠点か利用者が名簿と合いません';
     case 'receipt': return idOk(d.id) && d.staff_id === o.actor ? '' : 'ほかの職員の受け取りは記録できません';
     case 'review': return idOk(d.id) && d.review?.staff_id === o.actor ? '' : '確認した職員が違います';

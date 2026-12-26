@@ -11,6 +11,7 @@ import { receiveView, receiveDetailView } from './views/receive.js';
 import { tabletView, tabletCheckView } from './views/tablet.js';
 import { adminView } from './views/admin.js';
 import { residentDetailView } from './views/resident.js';
+import { staffDetailView } from './views/people.js';
 import { visitView } from './views/visit.js';
 import { importantView, followView } from './views/important.js';
 import { kaizenView, topicView } from './views/kaizen.js';
@@ -28,7 +29,7 @@ import { syncChip } from './pilot/ui.js';
 import { closeSession, resumeSession } from './pilot/session.js';
 
 export const app = {
-  data: { sites: [], residents: [], staff: [], records: [], vitals: [], notes: null, noteList: [] },
+  data: { sites: [], residents: [], staff: [], records: [], vitals: [], notes: null, noteList: [], terms: [] },
   session: null,
   // 期間は現在のログインだけで共有。再読込後もホーム・一覧・詳細を一致させる。
   get receiveHours() {
@@ -45,6 +46,8 @@ export const app = {
   residentsHere() { return this.data.residents.filter((r) => r.site_id === this.session?.site_id); },
   resident(id) { return this.residentsHere().find((r) => r.resident_id === id); },
   staffName(id) { const s = this.data.staff.find((x) => x.staff_id === id); return s ? s.display_name : id || '—'; },
+  /** 権限（役割別）の表で「不可」とされた操作か。表がない時は、全員がすべて使える。 */
+  can(what) { return this.me()?.perm?.[what] !== false; },
   has(feature) { return planHas(loadSettings().plan, feature); },
   go(path) { if (location.hash !== `#${path}`) location.hash = path; else render(); },
 };
@@ -66,19 +69,20 @@ const routes = [
   [/^\/about$/, aboutView, { open: true }],
   [/^\/contact$/, inquiryView, { open: true }],
   [/^\/home$/, isPilot ? pilotHomeView : homeView],
-  [/^\/visit(?:\/(home|day|stay|one))?$/, visitView],
+  [/^\/visit(?:\/(home|day|stay|one))?$/, visitView, { perm: 'write' }],
   [/^\/important$/, importantView],
   [/^\/follow$/, followView],
   [/^\/kaizen$/, kaizenView],
   [/^\/kaizen\/([\w-]+)$/, topicView],
   [/^\/family\/([\w-]+)(?:\/(\d{4}-\d{2}-\d{2}))?$/, familyView],
   [/^\/board$/, boardView],
-  [/^\/phone\/handoff$/, handoffView],
+  [/^\/phone\/handoff$/, handoffView, { perm: 'write' }],
   [/^\/phone\/receive$/, receiveView],
   [/^\/phone\/receive\/([\w-]+)$/, receiveDetailView],
   [/^\/tablet$/, tabletView, { kiosk: true, feature: 'health' }],
   [/^\/tablet\/check\/([\w-]+)$/, tabletCheckView, { kiosk: true, feature: 'health' }],
   [/^\/resident\/([\w-]+)(?:\/health\/([^/]+))?$/, residentDetailView],
+  [/^\/staff\/([\w-]+)$/, staffDetailView],
   [/^\/admin(?:\/(\w+))?$/, adminView],
 ];
 
@@ -113,6 +117,7 @@ export async function render() {
   // 共用タブレットを渡す際に職員向けの通知を次の画面に残さない。
   if (match.opt.kiosk && !root.querySelector('.kiosk')) document.getElementById('toasts')?.replaceChildren();
   if (match.opt.feature && !app.has(match.opt.feature)) match = { m: path.match(/^.*$/), view: lockedView(match.opt.feature), opt: {} };
+  if (match.opt.perm && !app.can(match.opt.perm)) match = { m: path.match(/^.*$/), view: deniedView, opt: {} };
   const main = h('main.view', { id: 'main', tabindex: '-1' });
   const shell = match.opt.open ? main : match.opt.kiosk ? h('div.kiosk', {}, main) : h('div.shell', {}, header(), main, tabbar(path));
   mount(root, shell);
@@ -132,6 +137,11 @@ export async function render() {
 export const lockedView = (feature) => (main) => mount(main, h('section.card.locked', {}, h('h1', {}, `${planNeeded(feature).name} から使える機能です`),
   h('p', {}, `いまは「${planOf(loadSettings().plan).name}」の範囲で表示しています。`),
   h('div.row-actions', {}, h('button.btn.primary', { type: 'button', onclick: () => { app.settings = saveSettings({ ...loadSettings(), plan: 'premium' }); render(); } }, 'すべての機能を表示する'), h('a.btn.ghost', { href: '#/about' }, 'プランの違いを見る'))));
+
+/** 権限の表で「入力・訂正」が不可の職員が、入力の画面を開いた時。 */
+const deniedView = (main) => mount(main, h('section.card.locked', {}, h('h1', {}, '記録の入力は、ほかの職員にお願いしてください'),
+  h('p', {}, `いまの役割（${app.me()?.duty || app.me()?.role || '—'}）は、施設の権限の表で「入力・訂正」が不可になっています。申し送りを受け取ることはできます。`),
+  h('div.row-actions', {}, h('a.btn.primary', { href: '#/phone/receive' }, icon('ear', 18), '申し送りを受け取る'), h('a.btn.ghost', { href: '#/home' }, 'ホームへ'))));
 
 function toggleGuide(event) {
   app.settings = saveSettings({ ...loadSettings(), voiceGuide: !loadSettings().voiceGuide });
@@ -240,7 +250,7 @@ async function startPilotData() {
   if (app.session?.role === 'staff' && !app.me()) await closeSession({ send: false });
   const quiet = () => !document.querySelector('.modal-wrap, .rec-card.on, .k-shoot') && !document.activeElement?.closest?.('input, textarea, select');
   // ほかの端末の記録が届いたら、一覧の画面だけを新しくする（入力中の画面は動かさない）
-  window.addEventListener('kc-synced', async () => { await app.refresh(); if (app.session && quiet() && /^#\/(home|phone\/receive|important|follow|kaizen|board)$/.test(location.hash)) render(); });
+  window.addEventListener('kc-synced', async () => { await app.refresh(); if (app.session && quiet() && /^#\/(home|phone\/receive|important|follow|kaizen|board|admin\/(?:records|fix|staff|residents))$/.test(location.hash)) render(); });
   window.addEventListener('kc-signed-out', async (e) => { if (!app.session) return; await closeSession({ send: false }); toast(e.detail?.message || 'もう一度ログインしてください。', 'error'); app.go('/login'); });
   // 置き忘れた端末から見られないよう、20分さわらなければログアウトする。録音中と、利用者に渡した画面では止めない
   let last = Date.now();

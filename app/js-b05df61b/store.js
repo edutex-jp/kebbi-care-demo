@@ -254,7 +254,7 @@ export async function loadAll() {
   const residents = masters.map((r) => (notes.aliases.has(r.resident_id) ? { ...r, aliases: [...new Set([...(r.aliases || []), ...notes.aliases.get(r.resident_id).names])] } : r));
   records.sort((a, b) => (a.recorded_at < b.recorded_at ? 1 : -1));
   vitals.sort((a, b) => (a.measured_at < b.measured_at ? 1 : -1));
-  return { sites, residents, staff, records, vitals, notes, noteList };
+  return { sites, residents, staff, records, vitals, notes, noteList, terms: meta.find((m) => m.key === 'terms')?.value || [] };
 }
 
 // JSON.stringify(Blob) は {} になるため、バックアップ時だけ音声をテキスト化する。
@@ -592,10 +592,11 @@ export const outbox = {
   push: async (type, actor, data) => { await tx('outbox', 'readwrite', (s) => reqP(s.add(newOp(type, actor, data)))); wake(); },
 };
 /** 名簿を入れ替える。 */
-export async function saveMasters({ sites, residents, staff }) {
+export async function saveMasters({ sites, residents, staff, terms }) {
   const conn = await open();
   await new Promise((resolve, reject) => {
-    const t = conn.transaction(['sites', 'residents', 'staff'], 'readwrite');
+    const t = conn.transaction(['sites', 'residents', 'staff', 'meta'], 'readwrite');
+    t.objectStore('meta').put({ key: 'terms', value: terms || [] });
     t.oncomplete = () => resolve();
     t.onabort = () => reject(t.error);
     for (const [name, rows] of [['sites', sites], ['residents', residents], ['staff', staff]]) { const s = t.objectStore(name); s.clear(); rows.forEach((r) => s.put(r)); }

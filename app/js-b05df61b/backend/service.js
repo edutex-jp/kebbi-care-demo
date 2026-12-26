@@ -5,7 +5,7 @@
 import { signToken, readToken, seal, unseal, sha256Hex, randomDigits, randomId, sameSecret, toText } from './crypto.js';
 import { generate, validateHandoff, httpTransport, problem, SAKURA_BASE, SAKURA_MODEL, PROMPT_VERSION } from './llm.js';
 import { mockTransport, MOCK_MODEL } from './mock-medllm.js';
-import { pinOf, hueOf } from '../core/roster-sheet.js';
+import { pinOf, hueOf, PERMS } from '../core/roster-sheet.js';
 import { findFace, validDescriptor } from '../core/face-match.js';
 import { findLeaks } from '../core/privacy.js';
 import { validAnswers, reviewHealthDraft } from '../core/health-draft.js';
@@ -46,7 +46,11 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     if (!t) throw fail(401, 'device', 'この端末は登録されていません。管理者から登録番号を受け取ってください。');
     const row = await state.get(`dev:${t.d}`); // 止めた端末をすぐに断るため、控えを使わない
     if (!row || row.revoked || row.site !== t.s) throw fail(401, 'device', 'この端末の登録は取り消されています。管理者にお知らせください。');
-    if (!await siteOf(t.s)) throw fail(403, 'site', 'この端末の拠点が名簿にありません。管理者にお知らせください。');
+    if (!await siteOf(t.s)) {
+      // 使う名簿が、ほかの実行環境で切り替わった直後かもしれないので、1回だけ読み直す
+      if ((memo.get('reread')?.until || 0) <= now()) { memo.set('reread', { value: 1, until: now() + 15000 }); repo.forgetBook?.(); forget('masters', 'photos', 'templates'); }
+      if (!await siteOf(t.s)) throw fail(401, 'device', '使っている名簿に、この端末の拠点がありません。管理者から登録番号を受け取り、登録し直してください。');
+    }
     return { id: t.d, site: t.s, label: row.label };
   }
   async function session(req, { admin = false, staff = false } = {}) {
@@ -60,7 +64,9 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     if (admin && !elevated) throw fail(403, 'elevate', '管理コードを入れると使えます。');
     const n = await state.incr(`rate:${t.u}:${Math.floor(now() / 60000)}`, 1, 2 * MIN);
     if (n > 240) throw fail(429, 'rate', '短い時間に操作が多すぎます。1分ほど待ってください。');
-    return { ...t, dev, who, elevated };
+    // 権限（役割別）の表で決めたこと。表がない時は、全員がすべて使える
+    const perm = t.k === 'staff' ? who.perm || null : null;
+    return { ...t, dev, who, elevated, perm };
   }
   async function lock(name, max) {
     const row = Number(await state.get(name)) || 0;
@@ -201,17 +207,21 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     const site = m.sites.find((x) => x.site_id === s.s);
     return ok({
       sites: [{ site_id: site.site_id, name: site.name, kind: site.kind || '' }],
-      residents: m.residents.filter((r) => r.site_id === s.s && r.active && (!mine || r.resident_id === s.u)).map((r) => ({ resident_id: r.resident_id, site_id: r.site_id, display_name: r.display_name, speech_name: r.speech_name || '', aliases: r.aliases || [], care_level: r.care_level || '利用者', hue: hueOf(r.resident_id) })),
-      staff: mine ? [] : m.staff.filter((x) => x.site_id === s.s || x.staff_id === s.u || x.all_sites).map((x) => ({ staff_id: x.staff_id, site_id: s.s, display_name: x.display_name, role: x.role, active: x.active })),
+      residents: m.residents.filter((r) => r.site_id === s.s && r.active && (!mine || r.resident_id === s.u)).map((r) => ({ resident_id: r.resident_id, site_id: r.site_id, display_name: r.display_name, speech_name: r.speech_name || '', aliases: r.aliases || [], care_level: r.care_level || '利用者', hue: hueOf(r.resident_id), ...(mine ? {} : pick(r, ['kana', 'from', 'to', 'check'])) })),
+      staff: mine ? [] : m.staff.filter((x) => x.site_id === s.s || x.staff_id === s.u || x.all_sites).map((x) => ({ staff_id: x.staff_id, site_id: s.s, display_name: x.display_name, role: x.role, active: x.active, ...pick(x, ['job', 'duty', 'perm', 'work', 'from', 'to']) })),
+      terms: mine ? [] : m.terms || [],
       features: await features(), now: new Date(now()).toISOString(),
     });
   }
+  const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] != null && o[k] !== '').map((k) => [k, o[k]]));
   async function readOps(req) {
     const s = await session(req);
     const since = Math.max(0, Math.floor(Number(req.query.since) || 0));
     const out = await readTail(s.s, since);
     // 利用者としてのログインでは、本人の健康チェックの回数（出題の順番）だけを渡す
     if (s.k === 'resident') return ok({ ops: out.ops.filter((o) => o.type === 'record' && o.data?.type === 'health' && o.data.resident_id === s.u).map((o) => ({ op: o.op, at: o.at, type: 'record', actor: '', data: { id: o.data.id, type: 'health', site_id: s.s, resident_id: s.u, recorded_at: o.data.recorded_at, answers: [], items: {}, playbacks: [] } })), next: out.next, more: out.more });
+    // 原文を見られない役割の方には、話した言葉そのものを渡さない（確かめた内容と8区分は見られる）
+    if (s.perm?.raw === false) return ok({ ...out, ops: out.ops.map((o) => (o.type === 'record' && o.data?.source_text && o.data.staff_id !== s.u ? { ...o, data: { ...o.data, source_text: '' } } : o)) });
     return ok(out);
   }
   async function writeOps(req) {
@@ -252,6 +262,7 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
   }
   async function audioRead(req, id) {
     const s = await session(req, { staff: true });
+    if (s.perm?.raw === false) throw fail(403, 'scope', '原文と録音を見られる役割ではありません。');
     const from = Math.max(0, Number(req.query.from) || 0);
     const a = await repo.audioRead(s.s, id, from, 3 * 1024 * 1024);
     return { status: 200, bytes: a.bytes, mime: a.mime, headers: { 'x-kc-size': String(a.size) } };
@@ -379,7 +390,7 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
       const photo = photos.find((x) => x.kind === kind && x.id === id);
       const t = templates[`${kind}:${id}`];
       const blocked = kind === 'resident' && opt.residentFaceNeedsConsent && p.consent === false;
-      return { kind, id, name: p.display_name, reading: p.speech_name || '', role: p.role || '', pin: p.own_pin ? '個別' : pinOf(id), active: p.active, photo: photo ? { file_id: photo.file_id, version: photo.version } : null, face: blocked ? 'consent' : !photo ? 'none' : t?.version === photo.version ? 'ready' : t?.failed === photo.version ? 'failed' : 'waiting' };
+      return { kind, id, name: p.display_name, reading: p.speech_name || '', role: p.role || '', job: p.job || p.role || '', pin: p.own_pin ? '個別' : pinOf(id), active: p.active, photo: photo ? { file_id: photo.file_id, version: photo.version } : null, face: blocked ? 'consent' : !photo ? 'none' : t?.version === photo.version ? 'ready' : t?.failed === photo.version ? 'failed' : 'waiting' };
     };
     return ok({ people: [...m.staff.filter((x) => x.site_id === s.s || x.all_sites).map((x) => row('staff', x)), ...m.residents.filter((x) => x.site_id === s.s).map((x) => row('resident', x))], warnings: m.warnings || [] });
   }
@@ -395,10 +406,59 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     if (exists && exists.site_id !== s.s) throw fail(409, 'duplicate', 'この番号は、ほかの拠点で使われています。');
     if (exists && !b.update) throw fail(409, 'duplicate', 'この番号は、すでに登録されています。');
     const reading = String(b.reading || '').trim().slice(0, 40), role = String(b.role || '').trim().slice(0, 40);
-    await repo.upsertPerson(kind, { [kind === 'staff' ? 'staff_id' : 'resident_id']: id, site_id: s.s, display_name: name, ...(kind === 'staff' ? { role: role || exists?.role || '介護' } : { speech_name: reading }) }, (await siteOf(s.s)).name);
+    await repo.upsertPerson(kind, { [kind === 'staff' ? 'staff_id' : 'resident_id']: id, site_id: s.s, display_name: name, ...(kind === 'staff' ? { role: role || exists?.job || exists?.role || '介護' } : { speech_name: reading }) }, (await siteOf(s.s)).name);
     forget('masters');
     await audit(s.s, s.u, s.dev.id, exists ? 'person_update' : 'person_add', { kind, person: id });
     return ok({ id });
+  }
+  // ---------------------------------------------------------------- 管理DB：名簿の表（マスター）
+  /** この拠点の利用者・職員・権限・用語・共通設定を、表のまま見せる。 */
+  async function master(req) {
+    const s = await session(req, { admin: true });
+    const m = await masters();
+    const R = ['resident_id', 'display_name', 'speech_name', 'kana', 'aliases', 'from', 'to', 'check', 'consent_on', 'consent', 'memo', 'active'];
+    const S = ['staff_id', 'display_name', 'job', 'duty', 'role', 'work', 'from', 'to', 'range', 'recent', 'contact', 'deputy', 'perm', 'active', 'all_sites'];
+    const [books, setting] = await Promise.all([repo.books ? repo.books().catch(() => []) : [], state.get('cfg:book')]);
+    return ok({ book: m.book || null, books, used: setting || null, site: pick(await siteOf(s.s), ['site_id', 'name', 'kind']),
+      residents: m.residents.filter((x) => x.site_id === s.s).map((x) => pick(x, R)), staff: m.staff.filter((x) => x.site_id === s.s || x.all_sites).map((x) => pick(x, S)),
+      others: m.sites.filter((x) => x.site_id !== s.s).map((x) => ({ name: x.name, residents: m.residents.filter((r) => r.site_id === x.site_id).length, staff: m.staff.filter((r) => r.site_id === x.site_id).length })),
+      perms: PERMS, roles: m.roles || [], terms: m.terms || [], common: m.common || [], warnings: m.warnings || [] });
+  }
+  const bookId = (v) => { if (!/^[\w-]{2,100}$/.test(String(v || ''))) throw fail(400, 'request', '表を選んでください。'); return String(v); };
+  const needBooks = () => { if (!repo.readBook) throw fail(409, 'trial', '練習用の画面では、名簿の表を切り替えられません。Googleドライブにつないだ画面で使えます。'); };
+  const checkBook = async (id) => {
+    const b = await repo.readBook(bookId(id)).catch((e) => { if (e.code === 'roster_format') throw fail(409, 'roster_format', e.message); throw e; });
+    const m = b.masters;
+    return { ...b, sites: m.sites.map((x) => ({ id: x.site_id, name: x.name, residents: m.residents.filter((r) => r.active && r.site_id === x.site_id).length, staff: m.staff.filter((r) => r.active && (r.site_id === x.site_id || r.all_sites)).length })) };
+  };
+  async function bookCheck(req) {
+    await session(req, { admin: true }); needBooks();
+    const b = await checkBook(body(req).id);
+    const m = b.masters, row = (kind) => (x) => ({ id: x[`${kind}_id`], name: x.display_name, site: m.sites.find((y) => y.site_id === x.site_id)?.name || '', active: x.active });
+    return ok({ id: b.id, name: b.name, sites: b.sites, residents: m.residents.map(row('resident')), staff: m.staff.map(row('staff')), roles: m.roles.length, terms: m.terms.length, common: m.common.length, noConsent: m.residents.filter((x) => x.active && !x.consent).length, warnings: m.warnings });
+  }
+  async function bookUpload(req) {
+    const s = await session(req, { admin: true }); needBooks();
+    const b = req.body || new Uint8Array(), name = String(req.query.name || '').normalize('NFKC').replace(/[\x00-\x1f<>:"/\\|?*]/g, '').trim().slice(0, 80);
+    if (b.length < 1000 || b.length > 5 * 1024 * 1024 || b[0] !== 0x50 || b[1] !== 0x4b || !/\.xlsx$/i.test(name)) throw fail(400, 'book', 'Excelのファイル（.xlsx・5MBまで）を選んでください。');
+    const f = await repo.addBook(name, b);
+    await audit(s.s, s.u, s.dev.id, 'book_upload');
+    return ok({ id: f.id, name: f.name });
+  }
+  /** 使う名簿を切り替える。拠点も人も替わるので、この端末を新しい拠点に登録し直して、ログインからやり直す。 */
+  async function bookUse(req) {
+    const s = await session(req, { admin: true }); needBooks();
+    const q = body(req);
+    if (q.agreed !== true) throw fail(400, 'agree', '契約と同意を確かめてから切り替えてください。');
+    const b = await checkBook(q.id);
+    const site = b.sites.find((x) => x.id === q.site);
+    if (!site || !site.staff) throw fail(409, 'book', 'この端末で使う拠点（職員がいる拠点）を選んでください。');
+    await audit(s.s, s.u, s.dev.id, 'book_use', { from: s.s, to: site.id });
+    await repo.useBook(b.id);
+    forget('masters', 'photos', 'templates');
+    await state.set('cfg:book', { at: new Date(now()).toISOString(), by: s.u, name: b.name });
+    await state.set(`dev:${s.dev.id}`, { site: site.id, label: s.dev.label, by: s.u, at: new Date(now()).toISOString() });
+    return ok({ device_token: await signToken(await key(), { t: 'dev', d: s.dev.id, s: site.id, exp: now() + 180 * DAY * 1000 }), site: { id: site.id, name: site.name } });
   }
   const photoTarget = async (req, s) => {
     const kind = kindOf(req.query.kind), id = String(req.query.id || '');
@@ -478,6 +538,7 @@ export function createService({ repo, state, secrets, options = {}, fetchImpl = 
     'GET /v1/admin/status': adminStatus, 'POST /v1/admin/setup': async (req) => { const s = await session(req, { admin: true }); const r = await repo.setup(); memo.clear(); await audit(s.s, s.u, s.dev.id, 'drive_setup'); return ok(r); },
     'POST /v1/admin/reload': async (req) => { await session(req, { admin: true }); forget('masters', 'photos', 'templates'); await masters(); return people(req); },
     'POST /v1/admin/llm-mode': llmMode, 'POST /v1/admin/llm-test': llmTest, 'POST /v1/admin/stt-mode': sttMode,
+    'GET /v1/admin/master': master, 'POST /v1/admin/book-check': bookCheck, 'PUT /v1/admin/book-upload': bookUpload, 'POST /v1/admin/book-use': bookUse,
     'GET /v1/admin/people': people, 'POST /v1/admin/people': savePerson, 'GET /v1/admin/photo': photoRead, 'PUT /v1/admin/photo': photoSave, 'DELETE /v1/admin/photo': photoRemove, 'POST /v1/admin/templates': templatesSave,
     'POST /v1/admin/device-code': deviceCode, 'POST /v1/admin/device-revoke': deviceRevoke,
   };

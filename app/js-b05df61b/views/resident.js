@@ -13,6 +13,7 @@ import { CATEGORIES } from '../core/categories.js';
 import { playAudio } from '../adapters/recorder.js';
 import { isPilot } from '../mode.js';
 import { languageCard } from './language.js';
+import { residentMaster, fixBox, rawText } from './people.js';
 import { aiHealth, aiOn, aiName } from '../pilot/ai.js';
 import { outbox, saveDraft, loadDraft } from '../store.js';
 
@@ -101,6 +102,7 @@ export function residentDetailView(main, rid, healthId) {
     h('section.res-head.card', {},
       face(res, 80),
       h('div', {}, h('h1', {}, res.display_name), h('p', {}, `${res.care_level}・利用者ID ${res.resident_id}・${app.data.sites.find((s) => s.site_id === res.site_id)?.name || ''}`))),
+    residentMaster(res),
     vitalPanel(res, vit),
     vit.length ? h('details.card', {}, h('summary', {}, 'バイタル履歴（参考値）'),
       vit.slice(0, 30).map(v => h('p', {}, h('b', {}, jstStamp(v.measured_at).slice(0, 16) + '　' + v.pulse_bpm + ' 回/分'),
@@ -109,15 +111,16 @@ export function residentDetailView(main, rid, healthId) {
       h('div.card', {}, h('h2', {}, '最新の申し送り（8区分）'), lastHandoff ? [h('p.muted', {}, `${fmt.dt(lastHandoff.recorded_at)}・${app.staffName(lastHandoff.staff_id)}`), itemsGrid(lastHandoff.items, lastHandoff.flags, { record: lastHandoff, onStar: async (cat, on) => { try { await toggleStar(lastHandoff, cat, on); if (main.isConnected) residentDetailView(main, rid, healthId); } catch { toast('印を保存できませんでした。', 'error'); } } })] : h('p.muted', {}, 'なし')),
       healthCard),
     nickCard(),
-    isPilot ? languageCard(lastHandoff?.items) : null,
+    isPilot ? languageCard(lastHandoff?.items, app.data.terms) : null,
     h('section.card', {}, h('h2', {}, '項目ごとの記録数（全期間）'),
       h('div.bars', {}, CATEGORIES.map((c) => h('div.bar-row', {}, h('span', {}, c.label), h('div.bar', {}, h('span', { style: { width: `${Math.min(100, counts[c.key] * 8)}%` } })), h('b', {}, String(counts[c.key])))))),
     h('section.card', {}, h('h2', {}, 'ケアの経過'),
       h('ul.timeline.full', {}, recs.slice(0, 40).map((r) => h('li', {},
         h('span.tl-dot', { class: r.type }),
         h('div', {},
-          h('b', {}, `${fmt.dt(r.recorded_at)}　${r.type === 'handover' ? `申し送り（${app.staffName(r.staff_id)}）` : '健康チェック'}`),
+          h('div.m-line', {}, h('b', {}, `${fmt.dt(r.recorded_at)}　${r.type === 'handover' ? '申し送り' : '健康チェック'}`), r.type === 'handover' && r.staff_id ? h('a', { href: `#/staff/${r.staff_id}` }, app.staffName(r.staff_id)) : null),
+          r.type === 'handover' ? fixBox(r, () => { if (main.isConnected) residentDetailView(main, rid, healthId); }) : null,
           r.type === 'handover'
-            ? h('details', {}, h('summary', {}, (r.confirmed_text || r.ai_summary || '').split('\n').join('　')), h('p.muted', {}, `原文：${r.source_text || '—'}`), h('p.muted', {}, `受取：${(r.playbacks || []).map((p) => `${app.staffName(p.staff_id)} ${fmt.dt(p.played_at)}`).join('、') || '記録なし'}`))
+            ? h('details', {}, h('summary', {}, (r.confirmed_text || r.ai_summary || '').split('\n').join('　')), h('p.muted', {}, `原文：${rawText(r)}`), h('p.muted', {}, `受取：${(r.playbacks || []).map((p) => `${app.staffName(p.staff_id)} ${fmt.dt(p.played_at)}`).join('、') || '記録なし'}`))
             : h('details', {}, h('summary', {}, (r.answers || []).map((a) => `${a.id}：${a.answer}`).join('　')), (r.answers || []).map((a) => h('p.muted', {}, `${a.id} ${questionById(a.id)?.theme || ''}：${a.summary}`)), r.health_result ? h('p.muted', {}, r.health_result) : null)))))));
 }

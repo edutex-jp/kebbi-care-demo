@@ -1055,3 +1055,36 @@ button.star:hover { background: rgba(0,0,0,.05); }
 .res-end { display: grid; justify-items: center; gap: 4px; min-width: 32px; }
 .top-btn.hd span, .top-btn.k-sync span { white-space: nowrap; }
 @media (max-width: 640px) { .top-btn.hd span, .top-btn.k-sync span { font-size: 10px; } .topbar .brand-text b { font-size: 15px; white-space: nowrap; } .topbar .brand-text small { font-size: 10px; } .tabbar a { font-size: 11.5px; } }
+
+/* ---------- 台帳（名簿の情報と、記録のひも付け） */
+.m-list { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0 24px; }
+.m-list > div { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.m-list dt { font-size: .82rem; color: var(--ink-3); }
+.m-list dd { margin: 2px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.m-rel { margin-top: 18px; }
+.m-rel h3 { margin: 0 0 8px; font-size: 1rem; }
+.m-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.m-chip { display: inline-flex; align-items: baseline; gap: 8px; min-height: 44px; padding: 9px 16px; border-radius: 999px; background: var(--green-50); border: 1px solid var(--green-200); color: var(--ink); text-decoration: none; }
+.m-chip small { color: var(--ink-3); }
+.m-perm { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.m-perm li { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+.m-perm li.yes svg { color: var(--green-700); }
+.m-perm li.no, .m-ox.no { color: var(--warn); }
+.m-ox { font-weight: 700; }
+.m-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.m-tabs button { min-height: 44px; padding: 8px 16px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--ink-2); font: inherit; font-weight: 700; cursor: pointer; }
+.m-tabs button.on { background: var(--green-800); border-color: var(--green-800); color: #fff; }
+.m-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.timeline .m-line a { display: inline-flex; align-items: center; min-height: 32px; color: var(--green-700); text-decoration: underline; }
+.m-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; background: var(--warn-bg); border-radius: 14px; padding: 10px 14px; margin: 10px 0; font-size: .92rem; }
+.m-fixed { display: flex; align-items: center; gap: 6px; color: var(--green-700); font-size: .9rem; margin: 8px 0; }
+.m-table td { min-width: 5.5em; }
+.m-table td:nth-child(n+2) { min-width: 7em; }
+.m-off { opacity: .5; }
+.m-names { columns: 2 220px; list-style: none; margin: 8px 0; padding: 0; }
+.m-names li { padding: 4px 0; break-inside: avoid; }
+.m-names small { color: var(--ink-3); }
+.m-preview { margin-top: 18px; border-top: 2px solid var(--green-200); padding-top: 14px; }
+.admin-body .card-head + p { margin-top: 14px; }
+.admin-body .k-search + div, .m-table { margin-top: 12px; }
+.admin-body .table-wrap + .muted, .admin-body div + p.muted { margin-top: 12px; }

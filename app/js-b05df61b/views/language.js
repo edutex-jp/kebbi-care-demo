@@ -3,9 +3,11 @@ import {loadSettings,gatewayToken} from '../settings.js';
 import {callGateway} from '../adapters/gateway.js';
 import {findTerms,allTerms,describeTerms,annotate} from '../core/language.js';
 
-export function languageCard(items){
+/** terms … 施設の「呼称・用語登録」。最新の申し送りに出てきた言葉だけを、やさしいモードの言い方と並べる。 */
+export function languageCard(items,terms=[]){
   const source=Object.values(items||{}).filter(x=>typeof x==='string').join('。');
   const hits=findTerms(source);
+  const own=terms.filter(t=>t.normal&&t.easy&&t.easy!==t.normal&&source.includes(t.normal)).slice(0,12);
   const list=hits.length?hits:allTerms();
   const out=h('div.stack',{'aria-live':'polite'});
   const select=h('select',{'aria-label':'説明する用語'},list.map(term=>h('option',{value:term},term)));
@@ -37,6 +39,7 @@ export function languageCard(items){
   local();
   return h('section.card.stack',{},h('h2',{},'介護用語をわかりやすく'),
     h('p.muted',{},hits.length?'最新の申し送りに含まれる用語です。記録は書き換えません。':'端末の用語集から言葉を選べます。'),
+    own.length?h('div',{},h('b',{},'施設で決めた言い方'),h('dl.m-list',{},own.map(t=>h('div',{},h('dt',{},t.normal),h('dd',{},t.easy+(t.reading?'　［'+t.reading.split('、')[0]+'］':'')))))):null,
     h('div.toolbar',{},h('label',{},'用語 ',select),h('label',{},'表示 ',style)),
     out,loadSettings().summarizer==='gateway'&&gatewayToken.get()?
       h('button.btn.ghost',{type:'button',onclick:choose},'AIで表現を選ぶ'):null);
