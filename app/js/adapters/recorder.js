@@ -1,6 +1,7 @@
 import { beginOutput, playClip, stopOutput } from './output.js';
 // 申し送りの録音（職員の声そのもの）。音声認識と並行して録り、受け取る側が「職員の声で聞く」ために残す。
 import { db } from '../store.js';
+import { isPilot } from '../mode.js';
 
 export function pickMime() {
   if (typeof MediaRecorder === 'undefined') return '';
@@ -40,7 +41,9 @@ export async function startRecording(stream) {
 export const stopAudio = stopOutput;
 export async function playAudio(audioId, cb = {}) {
   const signal = beginOutput();
-  const row = await db.get('audio', audioId);
+  let row = await db.get('audio', audioId);
+  // 別の端末で録音した声は、ドライブから受け取って聞く
+  if (!row && isPilot) row = await (await import('../pilot/sync.js')).fetchAudio(audioId);
   if (signal.aborted) return false;
   if (!row) throw new Error('録音が見つかりません');
   const parts = row.parts || (row.blob ? [row.blob] : []);

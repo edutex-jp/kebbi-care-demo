@@ -1,6 +1,6 @@
 import { start } from './app.js';
 
-if (window.edutexDemoActive) start().catch((e) => {
+start().catch((e) => {
   console.error(e);
   const el = document.getElementById('app');
   el.textContent = '';

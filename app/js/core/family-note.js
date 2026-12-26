@@ -47,7 +47,7 @@ export const softSentence = (text) => tidySpeech(text).split(/[。／\n]/).map(p
 export function hideOthers(text, resident, residents = []) {
   const own = foldKanji(resident.display_name).split(/\s+/)[0];
   return buildNameIndex(residents.filter((r) => r.resident_id !== resident.resident_id)).filter((e) => foldKanji(e.variant) !== own)
-    .reduce((t, e) => (nameRegex(e.variant).test(foldKanji(t)) ? foldKanji(t).replace(nameRegex(e.variant), 'ほかの方') : t), text);
+    .reduce((t, e) => (nameRegex(e.variant, e.strict).test(foldKanji(t)) ? foldKanji(t).replace(nameRegex(e.variant, e.strict), 'ほかの方') : t), text);
 }
 
 /** records（同じ利用者・同じ日の申し送り／訪問の記録）から連絡文の下書きを作る。residents を渡すと、ほかの利用者の名前を伏せる。 */

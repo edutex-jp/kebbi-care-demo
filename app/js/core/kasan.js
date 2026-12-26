@@ -66,7 +66,7 @@ export function monthlySummary({ records, residents, staff, siteId, ym }) {
   const ho = recs.filter((r) => r.type === 'handover');
   const hc = recs.filter((r) => r.type === 'health');
   const visits = ho.filter((r) => r.visit);
-  const { expected, actual, received } = receiptStats(ho, staff, siteId);
+  const { expected, actual, received } = receiptStats(ho.filter((r) => !r.visit?.routine), staff, siteId);
   const seconds = ho.map((r) => r.input_seconds).filter((n) => Number.isFinite(n) && n > 0);
   const follow = hc.filter((r) => r.follow);
   return {

@@ -13,6 +13,13 @@ import { face } from './shared.js';
 import { loadSettings } from '../settings.js';
 import { guide, stop as stopGuide } from '../adapters/concierge.js';
 import { startRecording, playBlobs, stopAudio } from '../adapters/recorder.js';
+import { isPilot } from '../mode.js';
+import { importantReason } from '../core/important.js';
+import { ruleOf } from '../core/notes.js';
+import { markNote, starButton } from './shared.js';
+import { saveNotes } from '../store.js';
+import { features } from '../pilot/features.js';
+import { aiHandoff, aiOn, aiName } from '../pilot/ai.js';
 
 export function handoffView(main) {
   const s = loadSettings();
@@ -53,8 +60,8 @@ export function handoffView(main) {
     lastFinal = null;
   }
 
-  const sttLabel = s.stt === 'gateway' ? '外部API（エーアイ vGate 等）' : s.stt === 'manual' || !browserSttAvailable() ? '手入力' : '端末の音声認識';
-  const aiLabel = s.summarizer === 'gateway' ? '国産医療LLM（ゲートウェイ）' : '端末内AI（ルール版）';
+  const sttLabel = s.stt === 'gateway' ? (isPilot ? '国内の文字起こし' : '外部API（エーアイ vGate 等）') : s.stt === 'manual' || !browserSttAvailable() ? '手入力' : '端末の音声認識';
+  const aiLabel = isPilot ? aiName() : s.summarizer === 'gateway' ? '国産医療LLM（ゲートウェイ）' : '端末内AI（ルール版）';
 
   const body = h('div.handoff-body');
   mount(main,
@@ -62,7 +69,7 @@ export function handoffView(main) {
       h('div.page-ill', { html: ILLUST.handoff }),
       h('div', {},
         h('h1', {}, '申し送りを話す'),
-        h('p', {}, '利用者を選ばず、時間も気にせず続けて話してください。「山田さんは…、佐藤さんは…」のように名前を言えば、AIが利用者ごとに分けます。'),
+        h('p', {}, isPilot && s.stt === 'manual' ? '声は録音して残します。文字起こしはまだつながっていないため、内容は文字でも入れてください（キーボードのマイクも使えます）。' : '利用者を選ばず、時間も気にせず続けて話してください。「山田さんは…、佐藤さんは…」のように名前を言えば、AIが利用者ごとに分けます。'),
         h('div.badges', {}, h('span.badge', {}, icon('mic', 14), `認識：${sttLabel}`), h('span.badge', {}, icon('sparkle', 14), `要約：${aiLabel}`)))),
     body);
 
@@ -86,12 +93,12 @@ export function handoffView(main) {
         st.parts.length && !recording ? h('div.playback', {},
           h('button.btn.ghost', { type: 'button', onclick: togglePlayback }, icon(st.playing ? 'stop' : 'play', 18), st.playing ? '止める' : `録音を聞き返す（${fmt.sec(st.audioSec)}）`),
           h('div.pb-bar', {}, h('span', { style: { width: '0%' } })),
-          h('small.muted', {}, st.engine === 'demo' ? 'デモ音声（合成音声の職員の声）' : 'この端末で録音した声。保存すると受け取る職員も聞けます。')) : null,
+          h('small.muted', {}, st.engine === 'demo' ? 'デモ音声（合成音声の職員の声）' : isPilot ? '保存すると、ほかの端末でも受け取る職員が聞けます。' : 'この端末で録音した声。保存すると受け取る職員も聞けます。')) : null,
         h('details.manual', { open: st.manualOpen || s.stt === 'manual' || !browserSttAvailable() },
           h('summary', {}, icon('text', 16), '文字で入力・修正する'),
           h('textarea', { rows: 4, disabled: !!demoTask, placeholder: '例：山田さんは朝食8割。夜中にトイレ1回、排尿あり。佐藤さんは咳が少し…', value: st.finalText, oninput: (e) => { st.finalText = e.target.value; lastFinal = null; keepDraftSoon(); const ai = body.querySelector('.ai-run'); if (ai) ai.disabled = recording || !st.finalText.trim(); } })),
         h('div.row-actions', {},
-          h('button.btn.ghost', { type: 'button', onclick: playDemo, disabled: recording }, icon('play', 18), 'デモ：夜勤職員の申し送りを流す'),
+          isPilot && !features.trial ? null : h('button.btn.ghost', { type: 'button', onclick: playDemo, disabled: recording }, icon('play', 18), isPilot ? 'お手本：夜勤職員の申し送りを流す' : 'デモ：夜勤職員の申し送りを流す'),
           h('button.btn.primary.ai-run', { type: 'button', onclick: runAI, disabled: recording || !st.finalText.trim() }, icon('sparkle', 18), 'AIで仕分ける'))),
       h('div.tips', {},
         h('div.tip', {}, h('b', {}, '話し方のコツ'), h('p', {}, '名前を先に言う／数字ははっきり（8割、600ミリ、37.4度）／薬の量は必ず言い直して確認されます。')),
@@ -157,7 +164,7 @@ export function handoffView(main) {
     st.engine = listener.engine;
     awake?.();
     awake = keepAwake();
-    if (listener.engine === 'manual' && (s.stt === 'manual' || !window.MediaRecorder || !navigator.mediaDevices?.getUserMedia)) { awake(); st.phase = 'ready'; toast('この端末では音声認識が使えないため、文字で入力してください', 'error'); drawRecord(); return; }
+    if (listener.engine === 'manual' && (!window.MediaRecorder || !navigator.mediaDevices?.getUserMedia)) { awake(); st.phase = 'ready'; toast('この端末では音声認識が使えないため、文字で入力してください', 'error'); drawRecord(); return; }
     try {
       starting = true;
       drawRecord();
@@ -265,7 +272,56 @@ export function handoffView(main) {
   }
 
   // ------------------------------------------------------------ 仕分け・確認画面
-  async function runAI() {
+  let activeReview;
+  const asDraft = (r) => ({ ...r, stars: {}, confirmed: false, touched: false, items: { ...r.items }, ai_items: { ...r.items } });
+  const runAI = () => (isPilot ? runPilotAI() : runDemoAI());
+  // 実証モード：端末で整理した結果をすぐに出し、AIの結果は、届いてから照合して重ねる。
+  // 職員が直し始めた方・確定した方の内容は、AIの結果で上書きしない。
+  async function runPilotAI() {
+    if (st.phase !== 'ready' || !st.finalText.trim()) return;
+    st.playing = false;
+    stopAudio();
+    st.reviewStart = Date.now();
+    activeReview?.abort();
+    const controller = activeReview = new AbortController();
+    const raw = st.finalText, people = app.residentsHere();
+    const local = await summarize(raw, people, app.data.staff, { engine: 'local', lowAsrConfidence: st.lowConf });
+    if (disposed) return;
+    const fresh = (list) => list.filter((r) => saved.get(r.resident_id) !== r.source_text).map(asDraft);
+    st.results = fresh(local.results);
+    st.unassigned = local.unassigned;
+    st.aiEngine = 'local-rules';
+    st.ai = aiOn() ? { state: 'reading' } : null;
+    keepDraft();
+    drawReview();
+    if (!st.ai) { guide('handoff_review'); return; }
+    guide('handoff_thinking');
+    const out = await aiHandoff(local, raw, people, app.data.staff, { signal: controller.signal, approve: async (text) => {
+      if (disposed) return false;
+      return await modal('AIへ送る文章の確認', h('div', {}, h('p', {}, '国内のさくらのAI Engine へ送る文章です。お名前や住所が残っていたら、送らずに戻ってください。'), h('p.k-sent', {}, text)), [{ label: '送らずに端末で整理', value: false, kind: 'ghost' }, { label: '確かめて送る', value: true, kind: 'primary' }]) === true && !disposed;
+    } });
+    if (disposed || controller.signal.aborted || activeReview !== controller) return;
+    st.ai = { state: out.skipped ? 'local' : 'done', reason: out.reason, sent: out.sent, ms: out.ms, name: aiName() };
+    if (!out.skipped) {
+      st.aiEngine = out.engine;
+      for (const r of fresh(out.results)) { const i = st.results.findIndex((x) => x.resident_id === r.resident_id && x.source_text === r.source_text); if (i >= 0 && !st.results[i].touched && !st.results[i].confirmed) st.results[i] = r; }
+      keepDraft();
+    }
+    // 文字を入れている最中は、画面を作り直さない（入力が途切れるため）
+    const redraw = () => { if (!disposed && st.phase !== 'recording' && body.querySelector('.review-head')) drawReview(); };
+    const typing = document.activeElement;
+    if (typing?.matches?.('textarea, input, select') && body.contains(typing)) typing.addEventListener('blur', () => setTimeout(redraw, 0), { once: true }); else redraw();
+    guide(st.results.some((r) => Object.keys(r.flags || {}).length) ? (out.skipped ? 'handoff_review' : 'ai_differs') : 'handoff_review');
+  }
+  function aiNote() {
+    if (!isPilot || !st.ai) return null;
+    const { state, reason, sent, ms, name } = st.ai;
+    return h('div.k-ai', { class: state, role: 'status' },
+      state === 'reading' ? h('span.k-spin') : icon(state === 'done' ? 'sparkle' : 'info', 22),
+      h('div', {}, h('b', {}, state === 'reading' ? `${aiName()}が読んでいます。先に確かめ始めても大丈夫です。` : state === 'done' ? `${name}の結果を、話した内容と照らし合わせました${ms ? `（${(ms / 1000).toFixed(0)}秒）` : ''}。` : reason || '端末の中で整理しました。'),
+        sent ? h('details', {}, h('summary', {}, 'AIに送った文章（お名前は記号）'), h('p.k-sent', {}, sent)) : null));
+  }
+  async function runDemoAI() {
     if (st.phase !== 'ready' || !st.finalText.trim()) return;
     mount(body, h('div.card.thinking', {}, h('div.spinner'), h('p', {}, 'AIが利用者ごと・項目ごとに仕分けています…')));
     st.playing = false;
@@ -293,11 +349,17 @@ export function handoffView(main) {
         h('p', {}, '原文と見比べ、必要な所だけ直して「確定」。黄色は確認が必要な項目です。'),
         h('div.progress', {}, h('span', { style: { width: `${total ? (done / total) * 100 : 0}%` } })),
         h('div.row-actions', {},
-          h('button.btn.ghost', { onclick: () => { st.phase = 'ready'; st.results = []; st.unassigned = []; drawRecord(); } }, icon('mic', 18), '話し直す・続きを話す'),
-          h('button.btn.primary', { onclick: saveAll, disabled: !done }, icon('check', 18), `確定した${done}件を保存`))),
+          h('button.btn.ghost', { onclick: () => { st.phase = 'ready'; st.results = []; st.unassigned = []; drawRecord(); } }, icon('mic', 18), isPilot ? '続きを話す' : '話し直す・続きを話す'),
+          h('button.btn.primary', { onclick: saveAll, disabled: !done }, icon('check', 18), isPilot ? (done ? `${done}人分を保存する` : '確定すると保存できます') : `確定した${done}件を保存`))),
+      aiNote(),
       st.unassigned.length ? unassignedCard() : null,
-      st.results.map((r, idx) => residentCard(r, idx)));
+      st.results.map((r, idx) => residentCard(r, idx)),
+      total ? h('div.review-foot', {}, h('p', {}, done < total ? `あと${total - done}人分の確定が残っています。` : '全員分を確定しました。'), saveButton(done)) : null);
   }
+  const saveButton = (done) => h('button.btn.primary.big', { type: 'button', onclick: saveAll, disabled: !done }, icon('check', 22), done ? `確定した${done}件を保存` : '確定すると保存できます');
+  // 重要の印：決まりで自動に付け、職員の☆を優先する。r.stars = { 区分: true/false }（押した時だけ入る）
+  const autoStar = (r, key) => importantReason(r.items[key], ruleOf(app.data.notes, app.session.site_id));
+  const starred = (r, key) => r.stars?.[key] ?? !!autoStar(r, key);
 
   function unassignedCard() {
     return h('div.card.warn-card', {},
@@ -323,15 +385,16 @@ export function handoffView(main) {
     return h('article.card.res-card', { class: r.confirmed ? 'done' : flagged.length ? 'warn' : '' },
       h('header', {},
         face(res, 48),
-        h('div', {}, h('h3', {}, res?.display_name || r.resident_id), h('small', {}, `${res?.care_level || ''}・${r.engine === 'local-rules' ? '端末内AI' : r.engine}`)),
+        h('div', {}, h('h3', {}, res?.display_name || r.resident_id), h('small', {}, `${res?.care_level || ''}・${r.engine === 'local-rules' ? (isPilot ? '端末内で整理' : '端末内AI') : r.engine}`)),
         r.confirmed ? h('span.pill.ok', {}, icon('check', 14), '確定') : flagged.length ? h('span.pill.warn', {}, `要確認 ${flagged.length}`) : h('span.pill', {}, '確認待ち')),
-      h('details.src', {}, h('summary', {}, '原文（音声認識の結果）'), h('p', {}, r.source_text || '—')),
-      h('div.edit-items', {}, present.map((c) => h('label.edit-item', { class: r.flags?.[c.key] ? 'warn' : '' },
-        h('span', {}, icon(c.icon, 16), c.label, r.flags?.[c.key] ? h('em', {}, r.flags[c.key].join('／')) : null),
-        h('textarea', { rows: 2, value: r.items[c.key], disabled: r.confirmed, oninput: (e) => { r.items[c.key] = e.target.value; keepDraftSoon(); } }),
-        r.confirmed ? null : h('button.icon-btn', { type: 'button', 'aria-label': `${c.label}を削除`, onclick: () => { delete r.items[c.key]; delete r.flags?.[c.key]; drawReview(); } }, icon('x', 16))))),
+      h('details.src', { open: isPilot }, h('summary', {}, isPilot ? '話した内容' : '原文（音声認識の結果）'), h('p', {}, r.source_text || '—')),
+      h('div.edit-items', {}, present.map((c) => h('label.edit-item', { class: [r.flags?.[c.key] ? 'warn' : '', starred(r, c.key) ? 'important' : ''].filter(Boolean).join(' ') },
+        h('span', {}, icon(c.icon, 16), c.label, starred(r, c.key) ? h('em.imp', {}, `重要${autoStar(r, c.key) ? `：${autoStar(r, c.key)}` : ''}`) : null, r.flags?.[c.key] ? h('em', {}, r.flags[c.key].join('／')) : null),
+        starButton(starred(r, c.key), c.label.replace(/^[①-⑧]/, ''), (on) => { r.stars = { ...r.stars, [c.key]: on }; keepDraftSoon(); drawReview(); }),
+        h('textarea', { rows: 2, value: r.items[c.key], disabled: r.confirmed, oninput: (e) => { r.touched = true; r.items[c.key] = e.target.value; keepDraftSoon(); } }),
+        r.confirmed ? null : h('button.icon-btn', { type: 'button', 'aria-label': `${c.label}を削除`, onclick: () => { r.touched = true; delete r.items[c.key]; delete r.flags?.[c.key]; drawReview(); } }, icon('x', 16))))),
       r.confirmed ? null : h('div.add-item', {},
-        h('select', { 'aria-label': '項目を追加', onchange: (e) => { if (e.target.value) { r.items[e.target.value] = ''; drawReview(); } } }, h('option', { value: '' }, '＋ 項目を追加'), addable.map((c) => h('option', { value: c.key }, c.label)))),
+        h('select', { 'aria-label': '項目を追加', onchange: (e) => { if (e.target.value) { r.touched = true; r.items[e.target.value] = ''; drawReview(); } } }, h('option', { value: '' }, '＋ 項目を追加'), addable.map((c) => h('option', { value: c.key }, c.label)))),
       h('div.row-actions', {},
         h('button.btn.ghost', { onclick: () => readBack(r) }, icon('speaker', 18), '読み上げて確認'),
         r.confirmed
@@ -374,6 +437,9 @@ export function handoffView(main) {
     });
     try {
       await saveHandoffs(recs, audio, inputSeconds, staffId);
+      // 自動の印と、職員の判断の両方を残す（決まりの見直しと、今後の学習に使える）
+      const marks = recs.flatMap((rec, i) => Object.keys(rec.items).filter((k) => autoStar(rec, k) || confirmed[i].stars?.[k] !== undefined).map((k) => markNote(rec, k, starred({ ...confirmed[i], items: rec.items }, k), autoStar(rec, k))));
+      await saveNotes(marks).catch(() => toast('申し送りは保存しました。重要の印だけ保存できなかったため、受け取り画面で付け直してください。', 'error'));
       st.savedAudioId = audioId;
     } catch {
       toast('保存できませんでした。端末の空き容量を確認してもう一度お試しください。', 'error');
@@ -387,7 +453,7 @@ export function handoffView(main) {
     await app.refresh().catch(() => toast('保存済みです。画面を再読み込みしてください。', 'error'));
     toast(`${recs.length}人分の申し送りを保存しました`);
     if (disposed) return;
-    guide('handoff_saved');
+    guide(isPilot ? 'pilot_handoff_saved' : 'handoff_saved');
     if (done) {
       mount(body, h('div.card.saved', {},
         h('div.saved-ill', { html: ILLUST.receive }),
@@ -416,7 +482,7 @@ export function handoffView(main) {
   document.addEventListener('visibilitychange', hidden);
   window.addEventListener('pagehide', pauseRecording);
   guide('handoff_intro');
-  return () => { document.removeEventListener('visibilitychange', hidden); window.removeEventListener('pagehide', pauseRecording); disposed = true; clearInterval(tick); awake?.();
+  return () => { document.removeEventListener('visibilitychange', hidden); window.removeEventListener('pagehide', pauseRecording); disposed = true; activeReview?.abort(); clearInterval(tick); awake?.();
     if (rec && !demoTask) {
       // 録音中に画面を離れた時も、ここまでの声を下書きに残す
       const current = rec;

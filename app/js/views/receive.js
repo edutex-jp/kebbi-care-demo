@@ -4,7 +4,7 @@ import { app } from '../app.js';
 import { updateReceipt } from '../store.js';
 import { speak, stopSpeaking } from '../adapters/speech.js';
 import { CATEGORIES } from '../core/categories.js';
-import { face, itemsGrid, unreadFor, backLink } from './shared.js';
+import { face, itemsGrid, unreadFor, backLink, threeTabs, importantIn, importantUnread, toggleStar, isRoutine } from './shared.js';
 import { guide, stop as stopGuide } from '../adapters/concierge.js';
 import { playAudio, stopAudio } from '../adapters/recorder.js';
 import { serviceLabel, taskLabels } from '../core/visit.js';
@@ -35,9 +35,10 @@ export function receiveView(main, justMarked = [], quiet = false) {
   const period = range === 36 ? '36時間' : `${range / 24}日間`;
   const unread = unreadFor(app.session.staff_id, range);
   // 表示範囲より前の未受取（範囲を広げれば数に入る）。「未受取なし」と矛盾して見えないよう明示する。
-  const olderUnread = app.data.records.filter((r) => r.type === 'handover' && r.site_id === app.session.site_id && Date.now() - new Date(r.recorded_at) >= range * 3600e3 && r.staff_id !== app.session.staff_id && !(r.playbacks || []).some((p) => p.staff_id === app.session.staff_id));
+  const olderUnread = app.data.records.filter((r) => r.type === 'handover' && r.site_id === app.session.site_id && Date.now() - new Date(r.recorded_at) >= range * 3600e3 && r.staff_id !== app.session.staff_id && !isRoutine(r) && !(r.playbacks || []).some((p) => p.staff_id === app.session.staff_id));
+  const importantLeft = importantUnread(app.session.staff_id, range);
   const byRes = {};
-  app.data.records.filter((r) => r.type === 'handover' && r.site_id === app.session.site_id).forEach((r) => (byRes[r.resident_id] = byRes[r.resident_id] || []).push(r));
+  app.data.records.filter((r) => r.type === 'handover' && r.site_id === app.session.site_id && !isRoutine(r)).forEach((r) => (byRes[r.resident_id] = byRes[r.resident_id] || []).push(r));
   let playingAll = false;
   let generation = 0;
 
@@ -61,7 +62,16 @@ export function receiveView(main, justMarked = [], quiet = false) {
     if (main.isConnected && current === generation) receiveView(main, marked, true);
   };
 
+  // 並び順：受け取っていない重要 → 未受取 → 受け取り済み。受け取ると、下に移る
+  const ordered = () => app.residentsHere().map((res) => {
+    const list = byRes[res.resident_id] || [];
+    const imp = importantLeft.filter((r) => r.resident_id === res.resident_id);
+    const n = unread.filter((r) => r.resident_id === res.resident_id).length;
+    return { res, latest: list[0], n, imp, older: olderUnread.filter((r) => r.resident_id === res.resident_id).length, rank: imp.length ? 0 : n ? 1 : list.length ? 2 : 3 };
+  }).sort((a, b) => a.rank - b.rank || (b.latest?.recorded_at || '').localeCompare(a.latest?.recorded_at || ''));
+
   mount(main,
+    threeTabs('all'),
     h('section.page-head', {},
       h('div.page-ill', { html: ILLUST.receive }),
       h('div', {},
@@ -83,18 +93,17 @@ export function receiveView(main, justMarked = [], quiet = false) {
         receiveView(main);
       } }, icon('back', 18), 'まとめて取り消す')) : null,
     h('h2.list-head', {}, `利用者ごとの最新申し送り`, h('small.muted', {}, `　未受取は直近${period}で数えています${olderUnread.length ? `／${period}より前の未受取 ${olderUnread.length}件` : ''}`)),
-    h('section.res-list', {}, app.residentsHere().map((res) => {
-      const list = byRes[res.resident_id] || [];
-      const latest = list[0];
-      const n = unread.filter((r) => r.resident_id === res.resident_id).length;
-      const older = olderUnread.filter((r) => r.resident_id === res.resident_id).length;
-      return h('a.res-row.card', { href: `#/phone/receive/${res.resident_id}` },
+    h('section.res-list', {}, ordered().map(({ res, latest, n, imp, older }) => {
+      const lead = imp[0] ? importantIn(imp[0])[0] : null;
+      return h('a.res-row.card', { href: `#/phone/receive/${res.resident_id}`, class: imp.length ? 'important' : n ? '' : 'read' },
         face(res, 52),
         h('div.res-row-main', {},
-          h('b', {}, res.display_name, h('small', {}, ` ${res.care_level}`)),
+          h('b', {}, res.display_name, h('small', {}, ` ${res.care_level || ''}`)),
+          lead ? h('span.res-imp', {}, `${lead.reason}：${imp[0].items[lead.key]}`) : null,
           h('span', {}, latest ? (latest.confirmed_text || latest.ai_summary || '').split('\n').slice(0, 2).join('　') : '申し送りなし'),
-          latest ? h('small', {}, `${fmt.ago(latest.recorded_at)}・${app.staffName(latest.staff_id)}${n ? `・直近${period}の未受取${n}件` : older ? `・${period}より前の未受取${older}件` : '・未受取なし'}`) : null),
-        n ? h('span.count', { 'aria-label': `未受取${n}件` }, String(n)) : icon('next', 20, 'chev'));
+          latest ? h('small', {}, `${fmt.ago(latest.recorded_at)}・${app.staffName(latest.staff_id)}${n ? `・直近${period}の未受取${n}件` : older ? `・${period}より前の未受取${older}件` : '・受け取り済み'}`) : null),
+        h('span.res-end', {}, imp.length ? h('span.star.on', { role: 'img', 'aria-label': '重要' }, '★') : null,
+          n ? h('span.count', { 'aria-label': `未受取${n}件` }, String(n)) : icon('next', 20, 'chev')));
     })));
   if (!quiet && !justMarked.length) guide(unread.length ? 'receive_intro' : ['receive_intro', 'receive_none']);
   return () => { generation++; playingAll = false; stopSpeaking(); stopGuide(); };
@@ -107,7 +116,11 @@ export async function receiveDetailView(main, rid, opts = {}) {
   // 受取後もカードが入れ替わらず、取り消せるよう、選択期間内の記録はすべて表示する。
   const since = Date.now() - app.receiveHours * 3600e3;
   const limit = Math.max(opts.limit || 6, all.filter(r => Date.parse(r.recorded_at) > since).length);
-  const list = all.slice(0, limit);
+  const onlyImportant = !!opts.important;
+  const importants = all.filter((r) => importantIn(r).length);
+  // 重要で未受取のもの → 未受取 → 受け取り済み。それぞれの中は新しい順
+  const rank = (r) => { const got = r.staff_id === app.session.staff_id || !!myReceipt(r); return got ? 2 : importantIn(r).length ? 0 : 1; };
+  const list = (onlyImportant ? importants.slice(0, 20) : all.slice(0, limit)).map((r, i) => [r, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
   const latest = list[0];
   const heard = new Map();
   async function setReceipt(r, undo = false) {
@@ -118,7 +131,7 @@ export async function receiveDetailView(main, rid, opts = {}) {
       await app.refresh();
       if (!main.isConnected) return;
       toast(undo ? '受け取りを取り消しました' : '受け取りました。押し間違えたら「取り消す」を押してください');
-      receiveDetailView(main, rid, { quiet: true, limit });
+      receiveDetailView(main, rid, { quiet: true, limit, important: onlyImportant });
     } catch { saveError(); }
   }
 
@@ -136,11 +149,11 @@ export async function receiveDetailView(main, rid, opts = {}) {
       h('small.muted', {}, '内容を確かめてから押してください'));
   }
 
-  const card = (r, first) => h('article.card.handoff-card', { class: first ? 'latest' : '' },
+  const card = (r, first) => h('article.card.handoff-card', { class: [first ? 'latest' : '', importantIn(r).length ? 'important' : ''].filter(Boolean).join(' ') },
     h('header', {}, h('b', {}, fmt.dt(r.recorded_at)), h('span', {}, `記録：${app.staffName(r.staff_id)}`),
       (r.playbacks || []).length ? h('span.pill.ok', {}, `受取 ${r.playbacks.length}人`) : h('span.pill.warn', {}, '受取の記録なし')),
     r.visit ? h('p.visit-line', {}, icon('home', 16), `${serviceLabel(r.visit.service)}　${jstStamp(r.visit.start_at).slice(5, 16).replace('-', '/')}〜${jstStamp(r.visit.end_at).slice(11, 16)}（${r.visit.minutes}分）　${taskLabels(r.visit.service, r.visit.tasks).join('・')}`) : null,
-    itemsGrid(r.items, r.flags),
+    itemsGrid(r.items, r.flags, { record: r, onStar: async (cat, on) => { try { await toggleStar(r, cat, on); if (!main.isConnected) return; toast(on ? '重要の印を付けました' : '重要の印を外しました'); receiveDetailView(main, rid, { quiet: true, limit, important: onlyImportant }); } catch { toast('印を保存できませんでした。', 'error'); } } }),
     h('details.src', {}, h('summary', {}, '原文を見る'), h('p', {}, r.source_text || '—'), r.confirmed_text && r.confirmed_text !== r.ai_summary ? h('p.muted', {}, '※職員が確認時に修正しています') : null),
     r.audio_id ? voicePlayer(r) : null,
     h('div.row-actions', {}, h('button.btn.ghost', { onclick: async () => { stopGuide(); stopAudio(); if (await speak(speechFor(r))) heard.set(r.id, 'app'); else toast('読み上げできませんでした。音量と、端末の読み上げ設定を確認してください。', 'error'); } }, icon('speaker', 18), '要点を読み上げる')),
@@ -151,24 +164,22 @@ export async function receiveDetailView(main, rid, opts = {}) {
     const bar = h('span', { style: { width: '0%' } });
     const time = h('small', {}, `0:00 / ${fmt.sec(r.audio_seconds || 0)}`);
     let playing = false;
-    const btn = h('button.btn.primary.voice-btn', { type: 'button', onclick: async () => {
+    const btn = h('button.btn.ghost.small.voice-btn', { type: 'button', onclick: async () => {
       if (playing) { stopAudio(); return; }
       stopSpeaking();
       playing = true;
       btn.lastChild.textContent = '止める';
-
       try {
         await playAudio(r.audio_id, {
           onTime: (t, total) => { bar.style.width = `${Math.min(100, (t / (total || 1)) * 100)}%`; time.textContent = `${fmt.sec(t)} / ${fmt.sec(total || 0)}`; },
           onEnd: () => heard.set(r.id, 'voice'),
         });
       } catch (e) { toast(e.message, 'error'); }
-      finally { playing = false; btn.lastChild.textContent = '職員の声で聞く'; }
-    } }, icon('play', 20), h('span', {}, '職員の声で聞く'));
-    return h('div.voice-card', {},
-      h('div.voice-wave', { 'aria-hidden': 'true' }, Array.from({ length: 28 }, (_, i) => h('i', { style: { height: `${20 + Math.abs(Math.sin(i * 1.7)) * 70}%` } }))),
-      h('div.voice-main', {}, btn, h('div.pb-bar', {}, bar), time,
-        h('small.muted', {}, `${app.staffName(r.staff_id)}さんが録音した申し送り（${r.demo ? 'デモの合成音声' : '原音'}）。録音には複数の利用者の話が入っています。`)));
+      finally { playing = false; btn.lastChild.textContent = '聞く'; }
+    } }, icon('play', 18), h('span', {}, '聞く'));
+    return h('details.src.voice-src', {}, h('summary', {}, '職員の声で聞く'),
+      h('div.voice-main', {}, btn, h('div.pb-bar', {}, bar), time),
+      h('p.muted', {}, `${app.staffName(r.staff_id)}さんが録音した申し送り（${r.demo ? 'デモの合成音声' : '原音'}）。複数の利用者の話が入っています。`));
   }
 
   mount(main,
@@ -177,9 +188,10 @@ export async function receiveDetailView(main, rid, opts = {}) {
       face(res, 72),
       h('div', {}, h('h1', {}, res.display_name), h('p', {}, `${res.care_level}・利用者ID ${res.resident_id}`)),
       h('a.btn.ghost', { href: `#/resident/${rid}` }, icon('list', 18), '経過を見る')),
-    latest ? null : h('p.muted', {}, '申し送りはまだありません。'),
+    importants.length || onlyImportant ? h('div.k-switch', { role: 'group', 'aria-label': '表示' }, [[false, 'すべて'], [true, `重要だけ（${importants.length}）`]].map(([v, l]) => h('button', { type: 'button', class: v === onlyImportant ? 'on' : '', 'aria-pressed': String(v === onlyImportant), onclick: () => { stopSpeaking(); stopAudio(); receiveDetailView(main, rid, { quiet: true, limit, important: v }); } }, l))) : null,
+    list.length ? null : h('p.muted', {}, onlyImportant ? '重要の印が付いた申し送りはありません。' : '申し送りはまだありません。'),
     list.map((r, i) => card(r, i === 0)),
-    list.length < all.length ? h('button.btn.ghost', { type: 'button', onclick: () => {
+    !onlyImportant && list.length < all.length ? h('button.btn.ghost', { type: 'button', onclick: () => {
       stopSpeaking(); stopAudio();
       receiveDetailView(main, rid, { quiet: true, limit: limit + 12 });
     } }, '以前の申し送りを表示') : null);

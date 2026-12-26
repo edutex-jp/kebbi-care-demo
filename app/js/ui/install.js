@@ -1,6 +1,7 @@
 // アプリとして使う（ホーム画面に追加）ための仕組み。
 // ・Android／PCのChrome・Edge：ブラウザが出す「インストール」の合図を受け取り、ボタン1つで追加できるようにする
 // ・iPhone／iPad：Safariの「共有」→「ホーム画面に追加」の手順を絵で案内する（OSがボタンでの追加を許していないため）
+import { isPilot } from '../mode.js';
 import { h, icon, toast, mount } from './dom.js';
 
 let deferredPrompt = null;
@@ -128,7 +129,7 @@ export function installView(main) {
         [INSTALL_SVG, 'ChromeかEdgeで開き、アドレス欄の右にある「インストール」の印を押す', 'メニューの「アプリをインストール」からも追加できます。'],
         ['', 'スマホ・タブレットで開くには右のQRコードを読み取る', 'カメラアプリで読み取り、開いたページで上の手順を行います。'],
       ]),
-      h('figure.qr', {}, h('img', { src: 'assets/img/qr-app.png', alt: 'Kebbi Care デモのQRコード（care.edutex.co.jp）', width: 180, height: 180 }),
+      h('figure.qr', {}, h('img', { src: 'assets/img/qr-app.png', alt: 'Kebbi CareのQRコード（care.edutex.co.jp）', width: 180, height: 180 }),
         h('figcaption', {}, 'スマホ・タブレットで開く'))));
 
   const ordered = p.ios ? [iosSec, androidSec, pcSec] : p.android ? [androidSec, iosSec, pcSec] : [pcSec, iosSec, androidSec];
@@ -149,7 +150,7 @@ export function installView(main) {
       h('section.card.install-notes', {},
         h('h2', {}, '知っておくこと'),
         h('ul', {},
-          h('li', {}, '記録は端末の中に保存されます（デモ）。端末ごとに別のデータになり、アプリを削除するとデータも消えます。'),
+          h('li', {}, isPilot ? '実証モードの記録はドライブに保存され、登録したどの端末でも見られます。ログアウトすると、この端末からは消えます。' : 'デモモードの記録は、端末の中だけに保存されます。端末ごとに別のデータになり、アプリを削除するとデータも消えます。'),
           h('li', {}, '最初の1回はインターネットにつないで開いてください。その後は電波が弱くても画面が開きます（AIの外部連携は接続時のみ）。'),
           h('li', {}, '申し送りの録音にはマイク、脈の測定にはカメラの許可が必要です。最初に聞かれたら「許可」を選んでください。'),
           h('li', {}, '新しい版を公開すると、次に開いた時に「更新があります」と表示されます。'),
